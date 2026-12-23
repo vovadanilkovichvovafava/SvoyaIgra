@@ -79,6 +79,9 @@ const S = {
   final: null,
   mods: {},             // модификаторы текущего раунда: "t:i" -> id
   stats: {},            // статистика участников для наград в конце: id участника -> {...}
+  passes: {},           // у кого есть неиспользованный пропуск вопроса: id участника -> true
+  sleep: {},            // кто пропускает следующий вопрос: id участника -> true
+  seenMods: [],         // лежали на табло в этой игре — в следующих раундах берём другие
   effects: {},          // пойманные модификаторы, ждущие ответа участника: id участника -> modId
   modsPerRound: 2,
   neutralPerRound: 1,
@@ -145,7 +148,7 @@ function view(role, personId) {
   const me = person(personId);
   const playerId = me ? (S.mode === 'teams' ? me.team : me.id) : null; // участник, за которого играет этот человек
   const v = {
-    now: Date.now(), modList: Mods.publicList, modsPerRound: host ? S.modsPerRound : undefined, usedMods: S.usedMods, effects: S.effects, neutralPerRound: host ? S.neutralPerRound : undefined,
+    now: Date.now(), modList: Mods.publicList(S.pack?.modifierTheme), passes: S.passes, sleep: S.sleep, modsPerRound: host ? S.modsPerRound : undefined, usedMods: S.usedMods, effects: S.effects, neutralPerRound: host ? S.neutralPerRound : undefined,
     role, you: playerId || null, phase: S.phase, maxPlayers: MAX_PLAYERS, mediaOnPhones: S.mediaOnPhones,
     packs: host ? listPacks() : undefined, packId: S.packId,
     pack: S.pack ? { title: S.pack.title, subtitle: S.pack.subtitle, roundsCount: S.pack.rounds.length, hasFinal: !!S.pack.final } : null,
@@ -172,10 +175,11 @@ function view(role, personId) {
   if (S.q) {
     const q = S.q;
     const showAnswer = host || q.stage === 'reveal';
-    const hideQuestion = !host && (q.stage === 'cat-pick' || q.stage === 'stake-bet' || q.stage === 'auction');
+    const hideQuestion = !host && (['cat-pick', 'mod-pick'].includes(q.stage) || q.stage === 'stake-bet' || q.stage === 'auction');
     v.q = {
+      slept: q.slept,
       t: q.t, i: q.i, theme: q.theme, price: q.price, type: q.type, stage: q.stage, value: q.value,
-      catTheme: q.catTheme, target: q.target, answering: q.answering, tried: q.tried, buzzOpenedAt: q.buzzOpenedAt,
+      target: q.target, answering: q.answering, tried: q.tried, buzzOpenedAt: q.buzzOpenedAt,
       buzzDeadline: q.buzzDeadline, answerDeadline: q.answerDeadline, race: q.race, now: Date.now(),
       text: hideQuestion ? null : q.text,
       image: hideQuestion ? null : q.image, audio: hideQuestion ? null : q.audio, video: hideQuestion ? null : q.video, videoMuted: !!q.videoMuted,
@@ -184,7 +188,7 @@ function view(role, personId) {
       comment: showAnswer ? q.comment : null,
       stakeMin: q.stakeMin, stakeMax: q.stakeMax,
       auction: q.auction ? { ...q.auction, limits: q.auction.turn ? Auction.limits(q.auction, comps(), q.auction.turn) : null } : undefined,
-      mod: host || q.modOwner ? q.mod : null, modOwner: q.modOwner,
+      mod: host || q.modOwner ? q.mod : null, modOwner: q.modOwner, picks: q.picks,
       ...(host && q.answering ? previewDeltas(q) : {}),
     };
   }
@@ -318,16 +322,23 @@ function openQuestion(t, i) {
   const q = r?.themes[t]?.questions[i];
   if (!q || S.used[`${S.roundIndex}:${t}:${i}`]) return;
   S.phase = 'question';
+  const fresh = makeQuestion(t, i);
+  // кто спит, пропускает ближайший обычный вопрос: и модификатор в нём, и сам ответ
+  if (fresh.type === 'normal') {
+    fresh.slept = Object.keys(S.sleep).filter(comp);
+    fresh.tried = [...fresh.slept];
+    S.sleep = {};
+  }
   const modId = S.mods[`${t}:${i}`];
   if (modId) {
     // ячейка-модификатор: сначала только «МОДИФИКАТОР» и открытые кнопки. Кто первый нажал — забирает его
     // и первым отвечает на вопрос этой ячейки (вопрос лежит в base и до этого никому не показывается)
     S.q = { t, i, type: 'mod', mod: modId, modOwner: null, theme: r.themes[t].name, price: q.price, value: 0,
-      text: null, answer: null, tried: [], answering: null, lock: {}, race: {}, base: makeQuestion(t, i) };
+      text: null, answer: null, slept: fresh.slept, tried: [...fresh.tried], answering: null, lock: {}, race: {}, base: fresh };
     openBuzz(S.q);
     return broadcast({ kind: 'mod-open' });
   }
-  S.q = makeQuestion(t, i);
+  S.q = fresh;
   if (q.type === 'auction') S.q.auction = Auction.create(comps(), S.chooser || comps()[0]?.id, q.price);
   if (q.type === 'stake') {
     S.q.target = S.chooser;
@@ -383,7 +394,7 @@ function setAnswering(q, id) {
 
 const history = [];
 function snapshot() {
-  history.push(JSON.stringify({ scores: [...S.people, ...S.teams].map(x => [x.id, x.score]), q: S.q, chooser: S.chooser, used: S.used, phase: S.phase, final: S.final, usedMods: S.usedMods, effects: S.effects }));
+  history.push(JSON.stringify({ scores: [...S.people, ...S.teams].map(x => [x.id, x.score]), q: S.q, chooser: S.chooser, used: S.used, phase: S.phase, final: S.final, usedMods: S.usedMods, effects: S.effects, passes: S.passes, sleep: S.sleep }));
   if (history.length > 30) history.shift();
 }
 function undo() {
@@ -393,7 +404,7 @@ function undo() {
   // восстанавливаем очки, но не трогаем список игроков (кто-то мог подключиться)
   const old = new Map(o.scores);
   for (const x of [...S.people, ...S.teams]) if (old.has(x.id)) x.score = old.get(x.id);
-  Object.assign(S, { q: o.q, chooser: o.chooser, used: o.used, phase: o.phase, final: o.final, usedMods: o.usedMods || [], effects: o.effects || {} });
+  Object.assign(S, { q: o.q, chooser: o.chooser, used: o.used, phase: o.phase, final: o.final, usedMods: o.usedMods || [], effects: o.effects || {}, passes: o.passes || {}, sleep: o.sleep || {} });
   if (S.q && S.q.stage === 'buzz') openBuzz(S.q);
   return true;
 }
@@ -402,15 +413,36 @@ function undo() {
 
 function assignMods() {
   const r = round();
-  S.mods = r ? Mods.assignRound(r, S.modsPerRound, S.neutralPerRound, S.usedMods) : {};
+  S.mods = r ? Mods.assignRound(r, S.modsPerRound, S.neutralPerRound, S.usedMods, comps().length, S.seenMods) : {};
+  S.seenMods.push(...Object.values(S.mods));
+}
+
+// Мгновенный модификатор: меняет очки и возвращает, у кого что изменилось — [{ id, from, to }]
+function applyMod(q, picks = []) {
+  const all = comps(), before = all.map(p => p.score);
+  Mods.apply(q.mod, comp(q.modOwner), picks.map(comp));
+  return all.map((p, i) => ({ id: p.id, from: before[i], to: p.score })).filter(c => c.from !== c.to);
+}
+
+// Поймавший модификатор выбирает игроков по одному. Возвращает текст ошибки или null.
+function modPick(id) {
+  const q = S.q;
+  if (!q || q.stage !== 'mod-pick') return 'Сейчас выбирать не нужно';
+  if (id === q.modOwner) return 'Себя выбрать нельзя';
+  if (!comp(id) || !comp(q.modOwner) || q.picks.includes(id)) return 'Этого игрока выбрать нельзя';
+  snapshot();
+  q.picks = [...q.picks, id];
+  if (q.picks.length < Mods.MODS[q.mod].pick) { broadcast(); return null; }
+  const changes = q.picks.every(comp) ? applyMod(q, q.picks) : [];
+  setAnswering(q, q.modOwner);
+  broadcast({ kind: 'mod-apply', id: q.modOwner, mod: q.mod, changes });
+  return null;
 }
 
 // пойманный модификатор действует на следующий ответ игрока (любой вопрос), потом сгорает
 function previewDeltas(q) {
   const eff = S.effects[q.answering];
-  if (!eff) return { rightDelta: q.value, wrongDelta: -q.value };
-  const r = Mods.judgeDelta(eff, q.value, true, q.answering, comps());
-  return { rightDelta: r.delta, wrongDelta: Mods.judgeDelta(eff, q.value, false, q.answering, comps()).delta, stealFrom: r.steal?.from };
+  return { rightDelta: Mods.judgeDelta(eff, q.value, true), wrongDelta: Mods.judgeDelta(eff, q.value, false) };
 }
 
 // ---------- статистика и награды ----------
@@ -450,18 +482,25 @@ function awards() {
   return list;
 }
 
+// Пропуск: отвечающий не отвечает, но забирает очки за вопрос. На аукцион и вопрос со ставкой не действует.
+function usePass(id) {
+  const q = S.q;
+  if (!S.passes[id] || !q || q.stage !== 'answering' || q.answering !== id || !['normal', 'cat'].includes(q.type)) return;
+  snapshot();
+  delete S.passes[id];
+  comp(id).score += q.value;
+  S.chooser = id;
+  q.stage = 'reveal';
+  broadcast({ kind: 'right', id });
+}
+
 function judge(correct) {
   const q = S.q;
   if (!q || q.stage !== 'answering' || !q.answering) return;
   snapshot();
   const p = comp(q.answering);
-  const eff = S.effects[q.answering];
-  if (eff) {
-    const r = Mods.judgeDelta(eff, q.value, correct, q.answering, comps());
-    if (p) p.score += r.delta;
-    if (r.steal) comp(r.steal.from).score -= r.steal.amount;
-    delete S.effects[q.answering];
-  } else if (p) p.score += correct ? q.value : -q.value;
+  if (p) p.score += Mods.judgeDelta(S.effects[q.answering], q.value, correct);
+  delete S.effects[q.answering];
   stat(q.answering)[correct ? 'right' : 'wrong']++;
   if (correct) {
     S.chooser = q.answering;
@@ -582,21 +621,32 @@ io.on('connection', socket => {
       S.usedMods.push(q.mod);
       stat(id).mods++;
       pstat(socket.data.personId).mods++;
-      let swapWith = null;
-      if (Mods.MODS[q.mod].instant) swapWith = Mods.onCatch(q.mod, comp(id), comps()); // срабатывает сразу
-      else S.effects[id] = q.mod;                                                       // сработает на ответе на этот вопрос
+      const m = Mods.MODS[q.mod];
       // открываем вопрос ячейки: первым отвечает тот, кто забрал модификатор
       const base = q.base;
       base.mod = q.mod;
       base.modOwner = id;
       S.q = base;
-      setAnswering(base, id);
-      return broadcast({ kind: 'mod', id, mod: q.mod, swapWith });
+      let changes;
+      if (m.token) S[m.token === 'pass' ? 'passes' : 'sleep'][id] = true; // пригодится потом
+      else if (!m.instant) S.effects[id] = q.mod;                         // сработает на ответе на этот вопрос
+      else if (!m.pick) changes = applyMod(base);                         // срабатывает сразу
+      else if (comps().length > m.pick) { base.stage = 'mod-pick'; base.picks = []; } // сначала выбирает игроков
+      if (base.stage !== 'mod-pick') setAnswering(base, id);
+      return broadcast({ kind: 'mod', id, mod: q.mod, changes });
     }
     const reaction = now - q.buzzOpenedAt;
     for (const st of [stat(id), pstat(socket.data.personId)]) if (st.fastest == null || reaction < st.fastest) st.fastest = reaction;
     setAnswering(q, id);
     broadcast({ kind: 'buzz', id });
+  });
+
+  socket.on('use-pass', () => usePass(actor(socket)));
+
+  socket.on('mod-pick', id => {
+    if (!S.q || S.q.stage !== 'mod-pick' || actor(socket) !== S.q.modOwner) return;
+    const err = modPick(id);
+    if (err) toast(socket, err);
   });
 
   socket.on('auction', ({ action, amount } = {}) => {
@@ -654,7 +704,7 @@ io.on('connection', socket => {
         if (!S.pack) return toast(socket, 'Нет пака');
         if (!comps().length) return toast(socket, 'Нет ни одного игрока');
         if (S.mode === 'teams' && comps().length < 2) return toast(socket, 'Нужно хотя бы 2 команды с игроками');
-        S.phase = 'board'; S.roundIndex = 0; S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.stats = {};
+        S.phase = 'board'; S.roundIndex = 0; S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
         S.people.forEach(p => { p.score = 0; }); S.teams.forEach(t => { t.score = 0; });
         S.chooser = comps()[Math.floor(Math.random() * comps().length)].id;
         assignMods();
@@ -674,6 +724,15 @@ io.on('connection', socket => {
         if (!q || q.stage !== 'cat-pick' || !comp(a.id)) return;
         q.target = a.id; setAnswering(q, a.id);
         return broadcast({ kind: 'cat-target', id: a.id });
+      case 'modPick': { // ведущий выбирает за игрока
+        const err = modPick(a.id);
+        if (err) toast(socket, err);
+        return;
+      }
+      case 'modSkip':
+        if (!q || q.stage !== 'mod-pick') return;
+        snapshot(); setAnswering(q, q.modOwner);
+        break;
       case 'auctionAct': { // ведущий ходит за игрока (если у того проблемы с телефоном)
         const err = auctionAct(q?.auction?.turn, a.action, a.amount);
         if (err) toast(socket, err);
@@ -698,6 +757,7 @@ io.on('connection', socket => {
         openBuzz(q);
         return broadcast({ kind: 'buzz-open' });
       case 'judge': return judge(!!a.correct);
+      case 'usePass': return usePass(q?.answering);
       case 'reveal': if (q?.type === 'mod') return burnMod(); if (q) { clearTimeout(buzzTimer); q.stage = 'reveal'; q.answering = null; } return broadcast({ kind: 'reveal' });
       case 'back': closeQuestion(); break;
       case 'nextRound':
@@ -747,7 +807,7 @@ io.on('connection', socket => {
       }
       case 'end': return endGame();
       case 'reset':
-        S.phase = 'lobby'; S.q = null; S.final = null; S.used = {}; S.roundIndex = 0; S.usedMods = []; S.effects = {}; S.stats = {};
+        S.phase = 'lobby'; S.q = null; S.final = null; S.used = {}; S.roundIndex = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
         S.people.forEach(p => { p.score = 0; });
         S.teams.forEach(t => { t.score = 0; });
         break;

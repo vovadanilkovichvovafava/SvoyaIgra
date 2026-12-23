@@ -111,7 +111,7 @@
     socket.on('host-token', t => { storage('hostToken', t); $('#busy').classList.add('hidden'); $('#app').classList.remove('hidden'); });
     $('#takeover').onclick = () => hello(true);
     socket.on('state', s => { state = s; render(s); });
-    socket.on('fx', ev => { playFx(ev); if (ev.kind === 'mod') { const m = state.modList[ev.mod]; toast(`${pname(ev.id)} ловит: ${m.emoji} ${m.name}`, 4000); } });
+    socket.on('fx', ev => { playFx(ev); if (ev.kind === 'mod') { const m = state.modList[ev.mod]; toast(`${pname(ev.id)} ловит: ${m.emoji} ${m.name}`, 4000); } if (ev.kind === 'mod-apply') toast(ev.changes.map(c => `${pname(c.id)}: ${c.from} → ${c.to}`).join(' · ') || 'Ничего не изменилось', 5000); });
 
     document.addEventListener('click', e => {
       const b = e.target.closest('[data-a]');
@@ -160,7 +160,7 @@
       setHTML($('#plist'), s.players.map(p => `
         <div class="panel pcard ${q && q.answering === p.id ? 'answering' : ''}">
           <div class="top">
-            <div><span class="dot ${p.online ? '' : 'off'}"></span><b>${esc(p.name)}</b>${s.effects?.[p.id] ? ` <span class="badge" title="${esc(s.modList[s.effects[p.id]].desc)}">${s.modList[s.effects[p.id]].emoji} ${esc(s.modList[s.effects[p.id]].name)}</span>` : ''}${p.id === s.chooser ? ' <span class="badge">✋ выбирает</span>' : ''}</div>
+            <div><span class="dot ${p.online ? '' : 'off'}"></span><b>${esc(p.name)}</b>${carried(s, p.id).map(m => ` <span class="badge" title="${esc(m.desc)}">${m.emoji} ${esc(m.name)}</span>`).join('')}${p.id === s.chooser ? ' <span class="badge">✋ выбирает</span>' : ''}</div>
             ${s.mode === 'teams' ? '' : `<button class="btn small" title="Удалить" onclick="kick('${p.id}')">✕</button>`}
           </div>
           ${s.mode === 'teams' ? `<div class="row" style="gap:6px;margin-top:6px">${s.people.filter(m => m.team === p.id).map(m =>
@@ -223,8 +223,9 @@
               ${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `<a href="/play?slot=${n}" target="_blank" style="color:var(--gold)">${n}</a>`).join(' · ')}</div>
             <div class="row" style="gap:8px">Модификаторы в раунде:
               <label class="row" style="gap:6px">± <input type="number" id="modsIn" min="0" max="10" step="2" value="${s.modsPerRound}" style="width:70px;padding:6px 10px"></label>
-              <label class="row" style="gap:6px">нейтральных <input type="number" id="neutralIn" min="0" max="5" value="${s.neutralPerRound}" style="width:70px;padding:6px 10px"></label>
-              <span class="muted" style="font-size:14px">± — поровну положительных и отрицательных</span></div>
+              <label class="row" style="gap:6px">на выбор игрока <input type="number" id="neutralIn" min="0" max="5" value="${s.neutralPerRound}" style="width:70px;padding:6px 10px"></label>
+              <span class="muted" style="font-size:14px">± — поровну хороших и плохих</span></div>
+            <details><summary style="cursor:pointer;color:var(--gold)">Какие бывают модификаторы</summary>${renderModList(s)}</details>
             <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="mediaChk" ${s.mediaOnPhones ? 'checked' : ''} style="width:20px;height:20px">
               <span>Музыка и видео на телефонах игроков <span class="muted">(включи, если играете удалённо)</span></span></label>
             <label class="stack" style="gap:6px;margin-top:8px"><span class="muted">Пак вопросов</span>
@@ -265,6 +266,10 @@
         c += `<span class="muted">Кому отдаёт ${esc(pname(s.chooser))}?</span>` +
           s.players.filter(p => p.id !== s.chooser).map(p => `<button class="btn primary" data-a="catTarget" ${x({ id: p.id })}>${esc(p.name)}</button>`).join('') +
           (s.players.length === 1 ? s.players.map(p => `<button class="btn primary" data-a="catTarget" ${x({ id: p.id })}>${esc(p.name)}</button>`).join('') : '');
+      } else if (q.stage === 'mod-pick') {
+        c += pickOptions(s).map(p => `<button class="btn primary" data-a="modPick" ${x({ id: p.id })}>${esc(p.name)} · ${p.score}</button>`).join('') +
+          `<button class="btn" data-a="modSkip" title="Модификатор не сработает">Пропустить</button>
+          <span class="muted">(или игрок выберет с телефона)</span>`;
       } else if (q.stage === 'stake-bet') {
         c += `<span class="muted">Играет:</span>${s.players.map(p => `<button class="btn small ${p.id === q.target ? 'gold' : ''}" data-a="stake" ${x({ target: p.id })}>${esc(p.name)}</button>`).join('')}
           <span class="muted">· ставка ${q.stakeMin}–${q.stakeMax}</span>
@@ -288,8 +293,9 @@
           : `<button class="btn" data-a="reveal">Никто не знает — показать ответ</button>`;
       } else if (q.stage === 'answering') {
         const fmt = n => (n >= 0 ? '+' : '−') + Math.abs(n);
-        c += `<button class="btn green big" data-a="judge" ${x({ correct: true })}>✓ Верно ${fmt(q.rightDelta)}${q.stealFrom ? ` (у ${esc(pname(q.stealFrom))})` : ''}</button>
+        c += `<button class="btn green big" data-a="judge" ${x({ correct: true })}>✓ Верно ${fmt(q.rightDelta)}</button>
               <button class="btn red big" data-a="judge" ${x({ correct: false })}>✗ Неверно ${fmt(q.wrongDelta)}</button>`;
+        if (s.passes?.[q.answering] && ['normal', 'cat'].includes(q.type)) c += `<button class="btn gold" data-a="usePass">${s.modList.pass.emoji} Использует пропуск +${q.value}</button>`;
         if (q.type === 'normal') c += `<button class="btn" data-a="openBuzz" title="Без штрафа">Сбросить, открыть кнопки</button>`;
       } else if (q.stage === 'reveal' || q.stage === 'mod-done') {
         c += `<button class="btn primary big" data-a="back">← К табло</button>`;

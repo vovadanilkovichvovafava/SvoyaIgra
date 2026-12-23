@@ -52,10 +52,9 @@ function renderScores(s, { compact = false } = {}) {
     if (q && q.answering === p.id) cls.push('answering');
     if (q && q.tried?.includes(p.id)) cls.push('tried');
     if (!p.online) cls.push('offline');
-    const eff = s.effects?.[p.id] && s.modList[s.effects[p.id]];
     const team = p.members ? `style="--team:${p.color}"` : '';
     const members = p.members ? `<div class="members">${p.members.map(esc).join(', ') || '—'}</div>` : '';
-    return `<div class="${cls.join(' ')}${p.members ? ' team' : ''}" ${team}><div class="name">${esc(p.name)}${eff ? ` <span class="eff" title="${esc(eff.name)}: ${esc(eff.desc)}">${eff.emoji}</span>` : ''}</div>${members}<div class="pts ${p.score < 0 ? 'neg' : ''}">${p.score}</div></div>`;
+    return `<div class="${cls.join(' ')}${p.members ? ' team' : ''}" ${team}><div class="name">${esc(p.name)}${carried(s, p.id).map(m => ` <span class="eff" title="${esc(m.name)}: ${esc(m.desc)}">${m.emoji}</span>`).join('')}</div>${members}<div class="pts ${p.score < 0 ? 'neg' : ''}">${p.score}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -98,6 +97,10 @@ function renderQuestion(s, { host = false, noSound = false } = {}) {
   if (q.stage === 'cat-pick' && !host) {
     return `<div class="question"><div class="special">Кот в мешке<small>${esc(pname(s.chooser))} отдаёт вопрос другому игроку</small></div></div>`;
   }
+  if (q.stage === 'mod-pick' && !host) {
+    const m = s.modList[q.mod];
+    return `<div class="question"><div class="special">${m.emoji} ${esc(m.name)}<small>${esc(pname(q.modOwner))}: ${esc(pickPrompt(s))}</small></div></div>`;
+  }
   if (q.stage === 'stake-bet' && !host) {
     return `<div class="question"><div class="special">Вопрос со ставкой<small>${esc(pname(q.target))} ставит от ${q.stakeMin} до ${q.stakeMax}</small></div></div>`;
   }
@@ -106,7 +109,6 @@ function renderQuestion(s, { host = false, noSound = false } = {}) {
   }
   let h = `<div class="question">${meta}`;
   if (q.stage === 'auction') h += renderAuction(s);
-  if (q.type === 'cat' && q.catTheme) h += `<div class="badge">Тема: ${esc(q.catTheme)}</div>`;
   h += effectBadge(s);
   // при показе ответа немое видео заменяется видео со звуком, а картинка и звук вопроса — картинкой и звуком ответа
   const qMedia = q.stage !== 'reveal' ? q : { ...q,
@@ -135,6 +137,7 @@ function statusLine(s) {
     case 'reveal': return 'Правильный ответ';
     case 'mod-done': return `<b>${esc(pname(q.modOwner))}</b> забирает модификатор`;
     case 'cat-pick': return 'Кому отдать кота?';
+    case 'mod-pick': return `<b>${esc(pname(q.modOwner))}</b>: ${esc(pickPrompt(s))}`;
     case 'stake-bet': return `${esc(pname(q.target))} делает ставку…`;
     case 'auction': {
       const a = q.auction;
@@ -252,6 +255,15 @@ function roundIntro(s) {
 // ---------- модификаторы ----------
 
 const modClass = m => m.good === true ? 'good' : m.good === false ? 'bad' : 'mixed';
+const MOD_KIND = { good: 'Хороший', bad: 'Плохой', mixed: 'На твой выбор' };
+
+// Все модификаторы тремя колонками — памятка для ведущего
+const renderModList = s => `<div class="modlist">${Object.entries(MOD_KIND).map(([cls, title]) => `<div class="modcol ${cls}"><b>${title}</b>${
+  Object.values(s.modList).filter(m => modClass(m) === cls).map(m => `<div><span class="e">${m.emoji}</span><span><b>${esc(m.name)}</b><br>${esc(m.desc)}</span></div>`).join('')}</div>`).join('')}</div>`;
+
+// Значки того, что участник носит с собой: пойманный модификатор, пропуск, сон
+const carried = (s, id) => [s.effects?.[id], s.passes?.[id] && 'pass', (s.sleep?.[id] || s.q?.slept?.includes(id)) && 'sleep']
+  .filter(Boolean).map(k => s.modList[k]);
 
 // Ячейка-модификатор: только слово «МОДИФИКАТОР», после нажатия — что выпало
 function renderModCell(s, { host = false } = {}) {
@@ -272,6 +284,15 @@ function effectBadge(s) {
   return `<div class="modbadge ${modClass(m)}">${m.emoji} ${esc(pname(id))}: <b>${esc(m.name)}</b> — ${esc(m.desc)}</div>`;
 }
 
+// Модификатор с выбором игроков: что сейчас нужно выбрать и из кого
+const pickPrompt = s => (s.q.picks.length ? `«${pname(s.q.picks[0])}» −500, ` : '') + s.modList[s.q.mod].ask[s.q.picks.length];
+const pickOptions = s => s.players.filter(p => p.id !== s.q.modOwner && !s.q.picks.includes(p.id));
+
+// Как изменились очки после модификатора
+const changesHTML = list => list.length
+  ? list.map(c => `<div>${esc(pname(c.id))}: ${c.from} → <b>${c.to}</b></div>`).join('')
+  : 'Повезло: ничего не изменилось';
+
 // «Рулетка»: прокручиваем модификаторы и останавливаемся на выпавшем
 function modReveal(s, ev) {
   const list = Object.values(s.modList), m = s.modList[ev.mod];
@@ -280,7 +301,7 @@ function modReveal(s, ev) {
   const el = document.createElement('div');
   el.className = 'modfx';
   el.innerHTML = `<div class="modfx-who">${esc(pname(ev.id))} ${ev.id === s.you ? '(ты!)' : ''} ловит модификатор…</div>
-    <div class="modfx-slot"><span class="e"></span><span class="n"></span></div><div class="modfx-desc"></div>`;
+    <div class="modfx-slot"><span class="k"></span><span class="e"></span><span class="n"></span></div><div class="modfx-desc"></div>`;
   el.onclick = () => el.remove();
   document.body.appendChild(el);
   const e = el.querySelector('.e'), n = el.querySelector('.n'), slot = el.querySelector('.modfx-slot');
@@ -292,12 +313,29 @@ function modReveal(s, ev) {
     if (delay < 260) { delay *= 1.15; return setTimeout(spin, delay); }
     e.textContent = m.emoji; n.textContent = m.name;
     slot.className = 'modfx-slot ' + modClass(m);
-    el.querySelector('.modfx-desc').textContent = m.desc + (ev.swapWith ? ` (с: ${pname(ev.swapWith)})` : '');
+    el.querySelector('.k').textContent = MOD_KIND[modClass(m)];
+    el.querySelector('.modfx-desc').innerHTML = esc(m.desc) + (ev.changes ? `<div class="modfx-changes">${changesHTML(ev.changes)}</div>` : '');
     (m.good === false ? SFX.wrong : m.good ? SFX.right : SFX.special)();
     if (m.good) confetti(1500);
-    setTimeout(() => el.classList.add('out'), 2600);
-    setTimeout(() => el.remove(), 3200);
+    const hold = ev.changes ? 4400 : 2600; // очкам нужно время, чтобы их прочитали
+    setTimeout(() => el.classList.add('out'), hold);
+    setTimeout(() => el.remove(), hold + 600);
   })();
+}
+
+// Игроки выбраны, модификатор сработал: показываем новые очки
+function modApplied(s, ev) {
+  const m = s.modList[ev.mod];
+  document.querySelector('.modfx')?.remove();
+  const el = document.createElement('div');
+  el.className = 'modfx';
+  el.innerHTML = `<div class="modfx-who">${esc(pname(ev.id))}: ${m.emoji} ${esc(m.name)}</div>
+    <div class="modfx-desc"><div class="modfx-changes">${changesHTML(ev.changes)}</div></div>`;
+  el.onclick = () => el.remove();
+  document.body.appendChild(el);
+  SFX.special();
+  setTimeout(() => el.classList.add('out'), 3200);
+  setTimeout(() => el.remove(), 3800);
 }
 
 // ---------- аукцион ----------

@@ -2,7 +2,7 @@
   "title": "С днём рождения, Маша!",
   "subtitle": "Праздничный выпуск · Маше 25!",
   "modifiersPerRound": 2,
-  "neutralModifiersPerRound": 0,
+  "neutralModifiersPerRound": 1,
   "rounds": [
     {
       "name": "Раунд 1",

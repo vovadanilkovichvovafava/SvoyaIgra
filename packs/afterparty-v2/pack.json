@@ -2,7 +2,7 @@
   "title": "Свои люди. Второй заход",
   "subtitle": "10 мемов, 10 визуальных загадок и 7 тем финала",
   "modifiersPerRound": 2,
-  "neutralModifiersPerRound": 0,
+  "neutralModifiersPerRound": 1,
   "rounds": [
     {
       "name": "Раунд 1 — Претензия принята",

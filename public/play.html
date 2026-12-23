@@ -91,6 +91,7 @@
       else if (ev.kind === 'timeout') SFX.timeout();
       if (ev.kind === 'round') { SFX.round(); roundIntro(state); }
       if (ev.kind === 'mod') { navigator.vibrate?.(200); modReveal(state, ev); }
+      if (ev.kind === 'mod-apply') modApplied(state, ev);
     });
 
     $('#joinBtn').onclick = () => {
@@ -167,10 +168,19 @@
               <div class="row"><button class="btn gold" style="flex:1" onclick="socket.emit('auction', { action: 'allin' })">Ва-банк ${L.max}</button>
                 ${a.bet == null ? '' : `<button class="btn red" style="flex:1" onclick="socket.emit('auction', { action: 'pass' })">Пас</button>`}</div></div>`;
           } else info = a.passed.includes(me.id) ? 'Ты спасовал — смотрим торги' : `Ходит <b>${esc(pname(a.turn))}</b>`;
-        } else if (sq.stage === 'cat-pick' || sq.stage === 'stake-bet') {
+        } else if (sq.stage === 'mod-pick' && sq.modOwner === me.id) {
+          form.key = `mpick:${sq.t}:${sq.i}:${sq.picks.length}`;
+          form.html = `<div class="panel stack"><b>Выбирай: ${esc(pickPrompt(s))}</b>
+            ${pickOptions(s).map(p => `<button class="btn primary big" onclick="socket.emit('mod-pick', '${p.id}')">${esc(p.name)} · ${p.score}</button>`).join('')}</div>`;
+        } else if (['cat-pick', 'mod-pick', 'stake-bet'].includes(sq.stage)) {
           // показываем только сообщение в блоке вопроса
         } else {
           buzz = buzzerState(sq, me.id);
+          if (s.passes?.[me.id] && sq.stage === 'answering' && sq.answering === me.id && ['normal', 'cat'].includes(sq.type)) {
+            const m = s.modList.pass;
+            form.key = `pass:${sq.t}:${sq.i}`;
+            form.html = `<button class="btn gold big" style="width:100%" onclick="socket.emit('use-pass')">${m.emoji} Не отвечать и забрать ${sq.value}</button>`;
+          }
         }
       } else if (s.phase === 'final') {
         const f = s.final, inFinal = f.participants.includes(me.id);
@@ -210,6 +220,8 @@
       if (s.phase === 'question' && ['buzz', 'answering'].includes(s.q.stage)) info += statusLine(s).match(/<div class="tbar[\s\S]*$/)?.[0] || '';
       const myEff = s.effects?.[me.id] && s.modList[s.effects[me.id]];
       if (myEff && s.phase !== 'end') info += `<div class="modbadge ${modClass(myEff)}" style="margin-top:8px;font-size:15px">${myEff.emoji} У тебя: <b>${esc(myEff.name)}</b> — ${esc(myEff.desc)} (на следующий ответ)</div>`;
+      if (s.passes?.[me.id] && s.phase !== 'end' && s.q?.answering !== me.id) info += `<div class="modbadge good" style="margin-top:8px;font-size:15px">${s.modList.pass.emoji} У тебя: <b>${esc(s.modList.pass.name)}</b> — ${esc(s.modList.pass.desc)}. Кнопка появится, когда будешь отвечать</div>`;
+      if (s.sleep?.[me.id] && s.phase !== 'end') info += `<div class="modbadge bad" style="margin-top:8px;font-size:15px">${s.modList.sleep.emoji} <b>${esc(s.modList.sleep.name)}</b> — ${esc(s.modList.sleep.desc)}</div>`;
       setHTML($('#info'), info);
       setHTML($('#q'), q);
       setForm(form.key, form.html, () => $('#form input, #form textarea')?.focus());
@@ -222,6 +234,7 @@
     }
 
     function buzzerState(q, me) {
+      if (q.slept?.includes(me) && q.stage !== 'reveal') return { cls: '', text: `${state.modList.sleep.emoji}<br><small style="font-size:.45em">${esc(state.modList.sleep.name)}: этот вопрос без тебя</small>` };
       if (q.stage === 'buzz' && !q.tried.includes(me)) return { cls: 'live', text: 'ЖМИ!' };
       if (q.stage === 'reading') return { cls: '', text: 'Ждём…<br><small style="font-size:.45em">не жми раньше времени!</small>' };
       if (q.stage === 'buzz') return { cls: '', text: 'Ты уже<br>отвечал' };

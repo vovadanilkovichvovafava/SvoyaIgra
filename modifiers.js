@@ -1,50 +1,73 @@
 // Модификаторы: спрятаны в случайных вопросах раунда. Все видят, что модификатор есть,
 // но какой — узнаёт только тот, кто первым нажал кнопку. Действует только на него.
 //
-// good   — true: положительный, false: отрицательный, null: нейтральный
-// right  — множитель очков за верный ответ
-// steal  — за верный ответ очки забираются у лидера
-// flip   — сразу при нажатии очки игрока меняют знак
-// minus  — сразу при нажатии очки игрока становятся отрицательными
-// swap   — сразу при нажатии игрок меняется очками: 'leader' — с лидером, 'last' — с последним
-// instant — срабатывает сразу при нажатии (flip, minus, swap)
-// rule   — особое правило ответа; очки не меняет, следит ведущий
-// packOnly — случайно не выпадает, только если пак сам назвал его в раунде ("modifiers": [...])
+// good — класс: true — хороший (только поймавшему и только в плюс), false — плохой, null — решает сам поймавший.
+// В раунде по одному каждого класса (настраивается в лобби и в паке).
+//
+// right   — множитель очков за верный ответ
+// safe    — за неверный ответ очки не снимаются
+// rule    — особое правило ответа; очки не меняет, следит ведущий
+// instant — меняет очки сразу, до ответа на вопрос: см. apply()
+// pick    — сначала поймавший выбирает столько игроков (кроме себя), потом срабатывает apply()
+// token   — остаётся у поймавшего на потом: 'pass' — пропуск вопроса, 'sleep' — пропускает следующий вопрос
+// min     — сколько нужно участников, чтобы модификатор имел смысл
+// newyear — имя, значок и описание для паков с "modifierTheme": "newyear"; действие то же
 
 const MODS = {
-  double:  { name: 'Двойные очки',  emoji: '✖️2', good: true,  right: 2,   desc: 'Верный ответ — ×2 очков' },
-  approx:  { name: 'Примерно',      emoji: '🎯', good: true,  rule: true, desc: 'Засчитывается ответ «примерно» — близкий к правильному' },
-  half:    { name: 'Половинка',     emoji: '🌗', good: false, right: 0.5, desc: 'Верный ответ — только половина очков' },
-  letterM: { name: 'Только на «М»', emoji: 'Ⓜ️', good: false, rule: true, desc: 'Отвечать можно только словами на букву «М»' },
-  steal:   { name: 'Воришка',       emoji: '🦝', good: null,  steal: true, desc: 'Верный ответ — очки забираешь у лидера' },
-  flip:    { name: 'Перевёртыш',    emoji: '🔄', good: null,  flip: true, instant: true, desc: 'Твои очки меняют знак: минус становится плюсом… и наоборот!' },
-  swapLeader: { name: 'Рокировка',  emoji: '🤝', good: true,  swap: 'leader', instant: true, packOnly: true, desc: 'Ты сразу меняешься очками с лидером!' },
-  swapLast:   { name: 'Обмен с последним', emoji: '🔀', good: false, swap: 'last', instant: true, packOnly: true, desc: 'Ты сразу меняешься очками с тем, у кого меньше всех' },
-  minus:      { name: 'Плюс на минус', emoji: '➖', good: false, minus: true, instant: true, packOnly: true, desc: 'Твои очки становятся минусом: было +800 — стало −800' },
+  // хорошие
+  gift:    { good: true, instant: true, name: 'Подарок', emoji: '🎁', desc: 'Просто так: +2000 очков',
+    newyear: { name: 'Подарок от Деда Мороза', emoji: '🎅', desc: '+2000 очков. Стишок можно не рассказывать' } },
+  pass:    { good: true, token: 'pass', name: 'Пропуск', emoji: '🎟️', desc: 'Один любой вопрос можно не отвечать, а очки за него забрать',
+    newyear: { name: 'Новогодние каникулы', emoji: '🏖️', desc: 'Один любой вопрос можно не отвечать, а очки забрать. Ты в отпуске' } },
+  double:  { good: true, right: 2, name: 'Двойные очки', emoji: '✖️2', desc: 'Верный ответ — ×2 очков',
+    newyear: { name: 'Двойной бой курантов', emoji: '🕛', desc: 'Верный ответ — ×2 очков. Загадывай сразу два желания' } },
+  safe:    { good: true, safe: true, name: 'Страховка', emoji: '🛟', desc: 'Ошибка ничего не стоит: очки не снимаются',
+    newyear: { name: 'Бабушкина шуба', emoji: '🧥', desc: 'Падать мягко: за ошибку очки не снимаются' } },
+  approx:  { good: true, rule: true, name: 'Примерно', emoji: '🎯', desc: 'Засчитывается ответ «примерно» — близкий к правильному' },
+  // плохие
+  fine:    { good: false, instant: true, name: 'Штраф', emoji: '🧾', desc: 'С тебя 1000 очков. Просто так',
+    newyear: { name: 'Налог на ёлку', emoji: '🎄', desc: 'С тебя 1000 очков. Ёлка сама себя не нарядит' } },
+  sleep:   { good: false, token: 'sleep', min: 2, name: 'Тихий час', emoji: '😴', desc: 'Следующий вопрос ты спишь: кнопка не работает',
+    newyear: { name: 'Лицом в оливье', emoji: '🥗', desc: 'Следующий вопрос ты спишь в салате: кнопка не работает' } },
+  half:    { good: false, right: 0.5, name: 'Половинка', emoji: '🌗', desc: 'Верный ответ — только половина очков',
+    newyear: { name: 'Опять носки', emoji: '🧦', desc: 'Ждал большего? Верный ответ — только половина очков' } },
+  letterR: { good: false, rule: true, name: 'Только на «Р»', emoji: '🗣️', desc: 'Отвечать можно только словами на букву «Р»' },
+  minus:   { good: false, instant: true, name: 'Плюс на минус', emoji: '➖', desc: 'Твои очки становятся минусом: было +800 — стало −800' },
+  // решает поймавший
+  swap:    { good: null, instant: true, pick: 1, min: 2, ask: ['с кем меняемся очками?'], name: 'Махнёмся?', emoji: '🔁', desc: 'Выбери любого игрока и поменяйся с ним очками',
+    newyear: { name: 'Махнёмся подарками?', emoji: '🔁', desc: 'Выбери любого игрока и поменяйся с ним очками. Чек не сохранился' } },
+  robin:   { good: null, instant: true, pick: 2, min: 3, ask: ['у кого отнимаем 500?', 'кому их отдать?'], name: 'Робин Гуд', emoji: '🏹', desc: 'Отними 500 очков у любого игрока и отдай другому. Себе нельзя' },
+  share:   { good: null, instant: true, pick: 1, min: 2, ask: ['с кем делишься удачей?'], name: 'На двоих', emoji: '🤝', desc: 'Выбери игрока: вы оба получите по 500 очков',
+    newyear: { name: 'Тайный Санта', emoji: '🤫', desc: 'Выбери, кому дарить: вы оба получите по 500 очков. Уже не тайный' } },
+  snowball:{ good: null, instant: true, pick: 1, min: 2, ask: ['в кого кидаем?'], name: 'Подножка', emoji: '🍌', desc: 'Выбери игрока: он потеряет 500 очков',
+    newyear: { name: 'Снежок', emoji: '❄️', desc: 'Кинь в любого игрока: он потеряет 500 очков' } },
 };
 
 const round10 = n => Math.round(n / 10) * 10;
 
 // Раскладывает модификаторы по раунду: заданные в паке + случайные в обычных вопросах.
 // count — сколько положительных+отрицательных (их всегда поровну), neutral — сколько нейтральных сверху.
+// players — сколько участников: кому не хватает игроков (см. min), те не выпадают.
 // used — модификаторы, которые уже поймали в этой игре: они больше не выпадают. В раунде все разные.
+// seen — уже лежали в прошлых раундах: берём их, только если других не осталось.
 // В паке у вопроса можно указать "modifier": "<id>" | "random" | "none".
 // У раунда можно задать точный список "modifiers": ["double", "minus"] — тогда count и neutral не используются.
 // Возвращает { "t:i": modId }
-function assignRound(round, count, neutral = 0, used = []) {
-  if (Array.isArray(round.modifiers)) return assignListed(round, round.modifiers.filter(id => MODS[id] && !used.includes(id)));
+function assignRound(round, count, neutral = 0, used = [], players = Infinity, seen = []) {
+  const fits = id => MODS[id] && !used.includes(id) && (MODS[id].min || 1) <= players;
+  if (Array.isArray(round.modifiers)) return assignListed(round, listed(round.modifiers, fits));
   const out = {}, free = [];
   round.themes.forEach((t, ti) => t.questions.forEach((q, qi) => {
     const key = `${ti}:${qi}`;
-    if (MODS[q.modifier] && !used.includes(q.modifier) && !Object.values(out).includes(q.modifier)) out[key] = q.modifier;
+    if (fits(q.modifier) && !Object.values(out).includes(q.modifier)) out[key] = q.modifier;
     else if (q.modifier === 'random') free.unshift(key); // «random» из пака занимаем в первую очередь
     else if ((q.type || 'normal') === 'normal' && q.modifier !== 'none') free.push(key);
   }));
   const fixed = Object.values(out);
   const has = g => fixed.filter(id => MODS[id].good === g).length;
   // что ещё можно выдать: не пойманные раньше и не занятые в этом раунде
-  const pool = g => Object.keys(MODS).filter(id => MODS[id].good === g && !MODS[id].packOnly && !used.includes(id) && !fixed.includes(id))
-    .sort(() => Math.random() - 0.5);
+  const pool = g => Object.keys(MODS).filter(id => MODS[id].good === g && fits(id) && !fixed.includes(id))
+    .sort(() => Math.random() - 0.5).sort((a, b) => seen.includes(a) - seen.includes(b));
   const goodPool = pool(true), badPool = pool(false), neutralPool = pool(null);
   // поровну: итоговое число положительных = отрицательных, насколько хватает оставшихся
   const target = Math.min(Math.max(Math.round(count / 2), has(true), has(false)), has(true) + goodPool.length, has(false) + badPool.length);
@@ -62,6 +85,12 @@ function assignRound(round, count, neutral = 0, used = []) {
   return out;
 }
 
+// Список из пака; те, что не подходят (мало игроков или уже выпадали), заменяются случайными другими
+function listed(ids, fits) {
+  const spare = Object.keys(MODS).filter(id => fits(id) && !ids.includes(id)).sort(() => Math.random() - 0.5);
+  return ids.map(id => fits(id) ? id : spare.pop()).filter(Boolean);
+}
+
 // Точный список модификаторов раунда — в случайные обычные вопросы
 function assignListed(round, ids) {
   const free = [];
@@ -72,39 +101,31 @@ function assignListed(round, ids) {
   return Object.fromEntries(ids.slice(0, free.length).map((id, k) => [free[k], id]));
 }
 
-// Сколько очков получит/потеряет игрок. Возвращает { delta, steal: { from, amount } | null }
-function judgeDelta(modId, value, correct, playerId, players) {
+// Сколько очков получит/потеряет игрок за ответ
+function judgeDelta(modId, value, correct) {
   const m = MODS[modId] || {};
-  if (!correct) return { delta: -value, steal: null };
-  const delta = round10(value * (m.right ?? 1));
-  if (m.steal) {
-    const me = players.find(p => p.id === playerId);
-    const leader = players.filter(p => p.id !== playerId).sort((a, b) => b.score - a.score)[0];
-    // забираем у лидера, только если он впереди
-    if (leader && me && leader.score > me.score) return { delta, steal: { from: leader.id, amount: delta } };
-  }
-  return { delta, steal: null };
+  if (!correct) return m.safe ? 0 : -value;
+  return round10(value * (m.right ?? 1));
 }
 
-// Срабатывает в момент нажатия кнопки (меняет очки игрока). Возвращает, с кем поменялись очками.
-function onCatch(modId, player, players = []) {
-  const m = MODS[modId];
-  if (!m || !player) return null;
-  if (m.flip) player.score = -player.score;
-  if (m.minus) player.score = -Math.abs(player.score);
-  if (m.swap) {
-    const others = players.filter(p => p.id !== player.id).sort((a, b) => b.score - a.score);
-    const other = m.swap === 'leader' ? others[0] : others[others.length - 1];
-    // меняемся, только если это выгодно (лидер) или невыгодно (последний) — иначе ничего не происходит
-    if (other && (m.swap === 'leader' ? other.score > player.score : other.score < player.score)) {
-      [player.score, other.score] = [other.score, player.score];
-      return other.id;
-    }
+// Мгновенные модификаторы: меняют очки сразу, до ответа.
+// me — кто поймал, picks — выбранные игроки по порядку (robin: у кого отнять, кому отдать).
+function apply(modId, me, picks = []) {
+  switch (modId) {
+    case 'gift': me.score += 2000; break;
+    case 'fine': me.score -= 1000; break;
+    case 'minus': me.score = -Math.abs(me.score); break;
+    case 'swap': [me.score, picks[0].score] = [picks[0].score, me.score]; break;
+    case 'robin': picks[0].score -= 500; picks[1].score += 500; break;
+    case 'share': me.score += 500; picks[0].score += 500; break;
+    case 'snowball': picks[0].score -= 500; break;
   }
-  return null;
 }
 
-// Для клиентов: только описание
-const publicList = Object.fromEntries(Object.entries(MODS).map(([id, m]) => [id, { name: m.name, emoji: m.emoji, good: m.good, desc: m.desc, rule: !!m.rule, instant: !!m.instant }]));
+// Для клиентов: только описание, с учётом оформления пака
+const publicList = theme => Object.fromEntries(Object.entries(MODS).map(([id, m]) => {
+  const { name, emoji, desc } = m[theme] || m;
+  return [id, { name, emoji, desc, good: m.good, ask: m.ask, rule: !!m.rule, instant: !!(m.instant || m.token) }];
+}));
 
-module.exports = { MODS, publicList, assignRound, judgeDelta, onCatch };
+module.exports = { MODS, publicList, assignRound, judgeDelta, apply };
