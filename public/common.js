@@ -63,7 +63,7 @@ function renderBoard(s, clickable) {
   const r = s.round;
   if (!r) return '';
   const cols = Math.max(...r.themes.map(t => t.cells.length));
-  return `<div class="board ${clickable ? 'clickable' : ''}" style="--cols:${cols}">
+  return `<div class="board ${clickable ? 'clickable' : ''}" style="--cols:${cols};--rows:${r.themes.length}">
     ${r.themes.map((t, ti) => `<div class="theme">${esc(t.name)}</div>${t.cells.map((c, qi) =>
       clickable && !c.used
         ? `<button class="cell" data-t="${ti}" data-i="${qi}">${c.price}${c.mod ? `<span class="cellmod" title="${esc(s.modList[c.mod].name)}">${s.modList[c.mod].emoji}</span>` : ''}</button>`
@@ -108,8 +108,9 @@ function renderQuestion(s, { host = false, noSound = false } = {}) {
   if (q.stage === 'auction') h += renderAuction(s);
   if (q.type === 'cat' && q.catTheme) h += `<div class="badge">Тема: ${esc(q.catTheme)}</div>`;
   h += effectBadge(s);
-  // немое видео-вопрос при показе ответа заменяется видео со звуком
-  const qMedia = q.stage === 'reveal' && q.videoMuted && q.answerVideo ? { ...q, video: null } : q;
+  // при показе ответа немое видео заменяется видео со звуком, а картинка-вопрос — картинкой-ответом
+  const qMedia = q.stage !== 'reveal' ? q : { ...q,
+    video: q.videoMuted && q.answerVideo ? null : q.video, image: q.answerImage ? null : q.image };
   h += `<div class="text">${esc(q.text)}</div>${renderMedia(qMedia, '', { noSound })}`;
   if (q.answer != null) {
     h += `<div class="answer">${host && q.stage !== 'reveal' ? '<span class="muted" style="font-size:.5em;display:block">ответ (видишь только ты)</span>' : ''}${esc(q.answer)}</div>`;
