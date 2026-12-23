@@ -108,9 +108,10 @@ function renderQuestion(s, { host = false, noSound = false } = {}) {
   if (q.stage === 'auction') h += renderAuction(s);
   if (q.type === 'cat' && q.catTheme) h += `<div class="badge">Тема: ${esc(q.catTheme)}</div>`;
   h += effectBadge(s);
-  // при показе ответа немое видео заменяется видео со звуком, а картинка-вопрос — картинкой-ответом
+  // при показе ответа немое видео заменяется видео со звуком, а картинка и звук вопроса — картинкой и звуком ответа
   const qMedia = q.stage !== 'reveal' ? q : { ...q,
-    video: q.videoMuted && q.answerVideo ? null : q.video, image: q.answerImage ? null : q.image };
+    video: q.videoMuted && q.answerVideo ? null : q.video,
+    image: q.answerImage ? null : q.image, audio: q.answerAudio ? null : q.audio };
   h += `<div class="text">${esc(q.text)}</div>${renderMedia(qMedia, '', { noSound })}`;
   if (q.answer != null) {
     h += `<div class="answer">${host && q.stage !== 'reveal' ? '<span class="muted" style="font-size:.5em;display:block">ответ (видишь только ты)</span>' : ''}${esc(q.answer)}</div>`;
