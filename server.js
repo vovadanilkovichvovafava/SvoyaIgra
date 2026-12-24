@@ -12,7 +12,7 @@ const Auction = require('./auction');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ONLINE = process.argv.includes('--online');
-const MAX_PLAYERS = 8;  // людей всего — и в обычной игре, и в командах
+const MAX_PLAYERS = 10;  // людей всего — и в обычной игре, и в командах
 const MAX_TEAMS = 4;
 const FINAL_SECONDS = 60;
 const BUZZ_SECONDS = 10;     // сколько ждём нажатия после открытия кнопок, потом — показ ответа

@@ -133,6 +133,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shado
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .score .pts { font-weight: 900; font-size: clamp(24px, 2.6vw, 42px); color: #fff; padding: 4px 10px 6px; font-variant-numeric: tabular-nums; }
+/* 9–10 игроков: на большом экране все в один ряд, иначе двое уезжают за нижний край */
+@media (min-width: 1000px) {
+  #scores .scores.many { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 8px; }
+  #scores .many .score .name { font-size: clamp(12px, 1.3vw, 24px); padding: 6px 4px; }
+  #scores .many .score .pts { font-size: clamp(20px, 2.2vw, 40px); padding: 2px 4px 4px; }
+}
 .score .pts.neg { color: var(--red); }
 .score.chooser { border-color: var(--gold); }
 .score.chooser::after {

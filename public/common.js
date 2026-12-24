@@ -46,7 +46,7 @@ function storage(key, value) {
 function renderScores(s, { compact = false } = {}) {
   if (!s.players.length) return '<div class="muted">Ждём игроков…</div>';
   const q = s.q;
-  return `<div class="scores">${s.players.map(p => {
+  return `<div class="scores${s.players.length > 8 ? ' many' : ''}" style="--n:${s.players.length}">${s.players.map(p => {
     const cls = ['score'];
     if (p.id === s.chooser && s.phase === 'board') cls.push('chooser');
     if (q && q.answering === p.id) cls.push('answering');
