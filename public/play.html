@@ -107,6 +107,13 @@
       if (cell) socket.emit('pick', { t: +cell.dataset.t, i: +cell.dataset.i });
     });
 
+    // ответ финала уходит сам, пока игрок пишет: не нажал «Отправить» до вскрытия — ответ всё равно есть
+    let draftTimer;
+    function draftAnswer(text) {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => state?.final?.stage === 'question' && socket.emit('final-answer', text), 600);
+    }
+
     // форма перерисовывается только когда меняется её «смысл», чтобы не стирать набранный текст
     let formKey = null;
     function setForm(key, html, after) {
@@ -205,8 +212,8 @@
         if (inFinal && f.stage === 'question') {
           form.key = 'fans';
           form.html = `<div class="panel stack"><b>Твой ответ</b> <span class="muted">Осталось: <span class="timer" id="ftimer"></span></span>
-            <textarea id="fansIn" maxlength="200" placeholder="Пиши ответ…"></textarea>
-            <button class="btn primary big" onclick="socket.emit('final-answer', $('#fansIn').value); toast('Ответ отправлен — можно исправить до вскрытия')">Отправить</button></div>`;
+            <textarea id="fansIn" maxlength="200" placeholder="Пиши ответ…" oninput="draftAnswer(this.value)">${esc(f.answers[me.id] ?? '')}</textarea>
+            <button class="btn primary big" onclick="clearTimeout(draftTimer); socket.emit('final-answer', $('#fansIn').value); toast('Ответ отправлен — можно исправить до вскрытия')">Отправить</button></div>`;
           info = f.answers[me.id] != null ? `Отправлено: «${esc(f.answers[me.id])}»` : `Ставка: <b>${f.bets[me.id]}</b>`;
         }
         if (inFinal && f.stage === 'reveal') {
@@ -226,7 +233,7 @@
       setHTML($('#q'), q);
       setForm(form.key, form.html, () => $('#form input, #form textarea')?.focus());
       $('#buzz').classList.toggle('hidden', !buzz);
-      if (buzz && Date.now() > earlyUntil) {
+      if (buzz && Date.now() >= earlyUntil) {
         const b = $('#buzzer');
         b.className = 'buzzer ' + buzz.cls;
         b.innerHTML = buzz.text;
@@ -246,7 +253,7 @@
 
     setInterval(() => {
       const el = $('#ftimer'), f = state?.final;
-      if (el && f?.deadline) { const left = Math.max(0, Math.ceil((f.deadline - Date.now()) / 1000)); el.textContent = left > 0 ? left + ' с' : 'время вышло'; }
+      if (el && f?.deadline) { const left = secondsLeft(f.deadline); el.textContent = left > 0 ? left + ' с' : 'время вышло'; }
     }, 250);
   </script>
 </body>

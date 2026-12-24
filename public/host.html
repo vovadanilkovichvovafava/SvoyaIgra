@@ -126,14 +126,14 @@
     document.addEventListener('keydown', e => {
       if (!state || e.target.matches('input, textarea, select')) return;
       const q = state.q, k = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); return send('undo'); }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || k === 'z' || k === 'я')) { e.preventDefault(); return send('undo'); }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       if (state.phase === 'question' && q) {
         if (k === ' ' && (q.stage === 'reading')) { e.preventDefault(); return send('openBuzz'); }
         if ((k === 'y' || k === 'н') && q.stage === 'answering') return send('judge', { correct: true });
         if ((k === 'n' || k === 'т') && q.stage === 'answering') return send('judge', { correct: false });
         if ((k === 'r' || k === 'к') && q.stage !== 'reveal') return send('reveal');
-        if (k === 'enter' && (q.stage === 'reveal' || q.stage === 'mod-done')) return send('back');
+        if (k === 'enter' && (q.stage === 'reveal' || q.stage === 'mod-done')) { e.preventDefault(); return send('back'); }
       }
     });
 
@@ -214,13 +214,13 @@
             </div>
             ${s.mode === 'teams' ? `<div class="stack" style="gap:8px">${s.teams.map(t => `
               <div class="panel teamcard" style="--team:${t.color};padding:10px">
-                <input type="text" value="${esc(t.name)}" maxlength="20" style="font-size:16px;padding:6px 10px;margin-bottom:8px" onchange="send('renameTeam', { id: '${t.id}', name: this.value })">
+                <input type="text" id="tn-${t.id}" value="${esc(t.name)}" maxlength="20" style="font-size:16px;padding:6px 10px;margin-bottom:8px" onchange="send('renameTeam', { id: '${t.id}', name: this.value })">
                 <div class="row" style="gap:6px">${s.people.filter(m => m.team === t.id).map(m => `<span class="chip">${esc(m.name)}
                   <select onchange="send('moveMember', { id: '${m.id}', team: this.value })">${s.teams.map(o => `<option value="${o.id}" ${o.id === t.id ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></span>`).join('') || '<span class="muted">пока никого</span>'}</div>
               </div>`).join('')}</div>
               <div class="muted" style="font-size:14px">Игроки сами выбирают команду на телефоне, или переставь их здесь.</div>` : ''}
             <div class="muted" style="font-size:14px">Потренироваться одному: открой тестовых игроков в отдельных вкладках —
-              ${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `<a href="/play?slot=${n}" target="_blank" style="color:var(--gold)">${n}</a>`).join(' · ')}</div>
+              ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<a href="/play?slot=${n}" target="_blank" style="color:var(--gold)">${n}</a>`).join(' · ')}</div>
             <div class="row" style="gap:8px">Модификаторы в раунде:
               <label class="row" style="gap:6px">± <input type="number" id="modsIn" min="0" max="10" step="2" value="${s.modsPerRound}" style="width:70px;padding:6px 10px"></label>
               <label class="row" style="gap:6px">на выбор игрока <input type="number" id="neutralIn" min="0" max="5" value="${s.neutralPerRound}" style="width:70px;padding:6px 10px"></label>
@@ -357,7 +357,7 @@
 
     setInterval(() => {
       const el = $('#ftimer'), f = state?.final;
-      if (el && f?.deadline) { const left = Math.max(0, Math.ceil((f.deadline - Date.now()) / 1000)); el.textContent = left + ' с'; }
+      if (el && f?.deadline) { const left = secondsLeft(f.deadline); el.textContent = left + ' с'; }
     }, 250);
   </script>
 </body>

@@ -58,6 +58,7 @@ h1, h2, h3 { margin: 0; text-transform: uppercase; letter-spacing: .02em; }
 .btn.big { padding: 15px 26px; font-size: 20px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
+.nolink { position: fixed; left: 0; right: 0; top: 0; z-index: 1000; padding: 8px; text-align: center; font-weight: 700; background: var(--red); color: #fff; }
 
 input[type=text], input[type=number], select {
   background: #000a3a; border: 1px solid var(--cell-line); border-radius: 4px;

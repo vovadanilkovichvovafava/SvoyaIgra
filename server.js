@@ -16,6 +16,7 @@ const MAX_PLAYERS = 10;  // людей всего — и в обычной иг�
 const MAX_TEAMS = 4;
 const FINAL_SECONDS = 60;
 const BUZZ_SECONDS = 10;     // сколько ждём нажатия после открытия кнопок, потом — показ ответа
+const REVEAL_FX_MS = 6000;   // пока крутится рулетка модификатора, таймер на ответ стоит
 const ANSWER_SECONDS = 15;   // таймер на ответ (только показывается, решает ведущий)
 const FALSE_START_MS = 1000; // нажал до открытия кнопок — блокировка, как в передаче
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -78,6 +79,7 @@ const S = {
   q: null,
   final: null,
   mods: {},             // модификаторы текущего раунда: "t:i" -> id
+  roundMods: {},        // то же по раундам: вернулись в раунд — модификаторы лежат там же
   stats: {},            // статистика участников для наград в конце: id участника -> {...}
   passes: {},           // у кого есть неиспользованный пропуск вопроса: id участника -> true
   sleep: {},            // кто пропускает следующий вопрос: id участника -> true
@@ -150,7 +152,7 @@ function view(role, personId) {
   const v = {
     now: Date.now(), modList: Mods.publicList(S.pack?.modifierTheme), passes: S.passes, sleep: S.sleep, modsPerRound: host ? S.modsPerRound : undefined, usedMods: S.usedMods, effects: S.effects, neutralPerRound: host ? S.neutralPerRound : undefined,
     role, you: playerId || null, phase: S.phase, maxPlayers: MAX_PLAYERS, mediaOnPhones: S.mediaOnPhones,
-    packs: host ? listPacks() : undefined, packId: S.packId,
+    packs: host && S.phase === 'lobby' ? listPacks() : undefined, packId: S.packId,
     pack: S.pack ? { title: S.pack.title, subtitle: S.pack.subtitle, roundsCount: S.pack.rounds.length, hasFinal: !!S.pack.final } : null,
     mode: S.mode,
     me: me ? { id: me.id, name: me.name, team: me.team } : null,
@@ -224,25 +226,34 @@ function view(role, personId) {
 // ---------- сеть ----------
 
 function serveStatic(req, res) {
-  let url = decodeURIComponent(req.url.split('?')[0]);
+  const bad = code => { res.writeHead(code); res.end(); };
+  let url;
+  try { url = decodeURIComponent(req.url.split('?')[0]); } catch { return bad(400); } // боты шлют и битые адреса
+  if (url.includes('\0')) return bad(400);
   if (url === '/') url = '/index.html';
   if (['/host', '/screen', '/play'].includes(url)) url += '.html';
-  const base = url.startsWith('/packs/') ? __dirname : PUBLIC_DIR;
-  const file = path.normalize(path.join(base, url));
-  if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
+  const inPacks = url.startsWith('/packs/');
+  const base = inPacks ? PACKS_DIR : PUBLIC_DIR;
+  const file = path.normalize(path.join(base, inPacks ? url.slice('/packs'.length) : url));
+  if (!file.startsWith(base + path.sep)) return bad(403);
+  // из паков отдаём только медиа: в pack.json лежат ответы
+  if (inPacks && !/^(image|audio|video)/.test(MIME[path.extname(file).toLowerCase()] || '')) return bad(404);
+  const send = opts => fs.createReadStream(file, opts).on('error', () => res.destroy()).pipe(res);
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
     const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
     // Range нужен Safari для аудио/видео
     const range = req.headers.range;
     if (range && /^(audio|video)/.test(type)) {
-      const [s, e] = range.replace('bytes=', '').split('-');
-      const start = Number(s), end = e ? Number(e) : st.size - 1;
+      const [, s, e] = /^bytes=(\d*)-(\d*)/.exec(range) || [];
+      const start = s ? Number(s) : e ? Math.max(0, st.size - Number(e)) : 0; // «-500» — последние 500 байт
+      const end = s && e ? Math.min(Number(e), st.size - 1) : st.size - 1;
+      if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
       res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
-      return fs.createReadStream(file, { start, end }).pipe(res);
+      return send({ start, end });
     }
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
-    fs.createReadStream(file).pipe(res);
+    send();
   });
 }
 
@@ -319,8 +330,9 @@ function makeQuestion(t, i) {
 
 function openQuestion(t, i) {
   const r = round();
-  const q = r?.themes[t]?.questions[i];
+  const q = r?.themes[t]?.questions?.[i];
   if (!q || S.used[`${S.roundIndex}:${t}:${i}`]) return;
+  snapshot();
   S.phase = 'question';
   const fresh = makeQuestion(t, i);
   // кто спит, пропускает ближайший обычный вопрос: и модификатор в нём, и сам ответ
@@ -341,10 +353,8 @@ function openQuestion(t, i) {
   S.q = fresh;
   if (q.type === 'auction') S.q.auction = Auction.create(comps(), S.chooser || comps()[0]?.id, q.price);
   if (q.type === 'stake') {
-    S.q.target = S.chooser;
-    const p = comp(S.chooser);
     S.q.stakeMin = q.price;
-    S.q.stakeMax = Math.max(q.price, p ? p.score : 0);
+    stakeTarget(S.q, S.chooser);
   }
   broadcast({ kind: q.type === 'normal' ? 'open' : q.type });
 }
@@ -376,26 +386,28 @@ function openBuzz(q) {
   clearTimeout(buzzTimer);
   buzzTimer = setTimeout(() => {
     if (S.q !== q || q.stage !== 'buzz') return;
+    snapshot();
     if (q.type === 'mod') return burnMod();
     q.stage = 'reveal';
     broadcast({ kind: 'timeout' });
   }, BUZZ_SECONDS * 1000 + 150);
 }
 
-function setAnswering(q, id) {
+function setAnswering(q, id, delay = 0) {
   clearTimeout(buzzTimer);
   q.stage = 'answering';
   q.answering = id;
   q.buzzAt = Date.now();
-  q.answerDeadline = q.buzzAt + ANSWER_SECONDS * 1000;
+  q.answerDeadline = q.buzzAt + delay + ANSWER_SECONDS * 1000;
 }
 
-// ---------- отмена последнего действия ведущего ----------
+// ---------- отмена последнего шага игры ----------
 
 const history = [];
 function snapshot() {
-  history.push(JSON.stringify({ scores: [...S.people, ...S.teams].map(x => [x.id, x.score]), q: S.q, chooser: S.chooser, used: S.used, phase: S.phase, final: S.final, usedMods: S.usedMods, effects: S.effects, passes: S.passes, sleep: S.sleep }));
-  if (history.length > 30) history.shift();
+  history.push(JSON.stringify({ scores: [...S.people, ...S.teams].map(x => [x.id, x.score]), q: S.q, chooser: S.chooser, used: S.used, phase: S.phase, final: S.final, usedMods: S.usedMods, effects: S.effects, passes: S.passes, sleep: S.sleep,
+    roundIndex: S.roundIndex, mods: S.mods, roundMods: S.roundMods, seenMods: S.seenMods, stats: S.stats }));
+  if (history.length > 100) history.shift();
 }
 function undo() {
   const snap = history.pop();
@@ -404,16 +416,40 @@ function undo() {
   // восстанавливаем очки, но не трогаем список игроков (кто-то мог подключиться)
   const old = new Map(o.scores);
   for (const x of [...S.people, ...S.teams]) if (old.has(x.id)) x.score = old.get(x.id);
-  Object.assign(S, { q: o.q, chooser: o.chooser, used: o.used, phase: o.phase, final: o.final, usedMods: o.usedMods || [], effects: o.effects || {}, passes: o.passes || {}, sleep: o.sleep || {} });
+  Object.assign(S, { q: o.q, chooser: o.chooser, used: o.used, phase: o.phase, final: o.final, usedMods: o.usedMods || [], effects: o.effects || {}, passes: o.passes || {}, sleep: o.sleep || {},
+    roundIndex: o.roundIndex, mods: o.mods, roundMods: o.roundMods, seenMods: o.seenMods, stats: o.stats });
+  dropGone(); // за это время кого-то могли удалить
   if (S.q && S.q.stage === 'buzz') openBuzz(S.q);
   return true;
 }
 
+// Игрока удалили: игра не должна ждать того, кого больше нет
+function dropGone() {
+  const all = comps(), here = id => !!comp(id);
+  if (!here(S.chooser)) S.chooser = all[0]?.id || null;
+  if (S.final) S.final.participants = S.final.participants.filter(here);
+  const q = S.q;
+  if (!q || !all.length) return;
+  if (q.stage === 'auction' && !q.auction.order.every(here)) q.auction = Auction.create(all, S.chooser, q.price); // торги заново
+  if (q.stage === 'stake-bet' && !here(q.target)) stakeTarget(q, S.chooser);
+  if (q.stage === 'mod-pick') {
+    if (!here(q.modOwner)) { q.stage = 'reading'; q.mod = q.modOwner = null; }
+    else if (all.length <= Mods.MODS[q.mod].pick) setAnswering(q, q.modOwner);
+    else if (!q.picks.every(here)) q.picks = [];
+  }
+  if (q.stage === 'answering' && !here(q.answering)) {
+    q.answering = null;
+    q.stage = q.type === 'normal' && all.some(p => !q.tried.includes(p.id)) ? 'reading' : 'reveal';
+  }
+}
+
 // ---------- модификаторы ----------
 
+let roundAt = 0; // когда начался раунд
 function assignMods() {
   const r = round();
-  S.mods = r ? Mods.assignRound(r, S.modsPerRound, S.neutralPerRound, S.usedMods, comps().length, S.seenMods) : {};
+  if (S.roundMods[S.roundIndex]) { S.mods = S.roundMods[S.roundIndex]; return; }
+  S.mods = S.roundMods[S.roundIndex] = r ? Mods.assignRound(r, S.modsPerRound, S.neutralPerRound, S.usedMods, comps().length, S.seenMods) : {};
   S.seenMods.push(...Object.values(S.mods));
 }
 
@@ -434,7 +470,7 @@ function modPick(id) {
   q.picks = [...q.picks, id];
   if (q.picks.length < Mods.MODS[q.mod].pick) { broadcast(); return null; }
   const changes = q.picks.every(comp) ? applyMod(q, q.picks) : [];
-  setAnswering(q, q.modOwner);
+  setAnswering(q, q.modOwner, 4000);
   broadcast({ kind: 'mod-apply', id: q.modOwner, mod: q.mod, changes });
   return null;
 }
@@ -543,10 +579,15 @@ function endGame() {
 // ---------- обработчики ----------
 
 io.on('connection', socket => {
-  socket.on('hello', ({ role, token, hostToken, hostKey, takeover } = {}) => {
+  socket.on('hello', msg => {
+    const { role, token, hostToken, hostKey, takeover } = msg || {};
     if (role === 'host') {
       if (!isLocal(socket) && hostKey !== HOST_KEY) return socket.emit('host-denied');
       if (S.hostToken && S.hostToken !== hostToken && !takeover) return socket.emit('host-busy');
+      // управление забрали — прежний ведущий больше не управляет
+      if (S.hostToken && S.hostToken !== hostToken) {
+        for (const s of io.sockets.sockets.values()) if (s !== socket && s.data.role === 'host') { s.data.role = null; s.emit('host-busy'); }
+      }
       S.hostToken = hostToken || uid();
       socket.data.role = 'host';
       socket.emit('host-token', S.hostToken);
@@ -561,7 +602,8 @@ io.on('connection', socket => {
     broadcast();
   });
 
-  socket.on('join', ({ name, token } = {}) => {
+  socket.on('join', msg => {
+    let { name, token } = msg || {};
     name = String(name || '').trim().slice(0, 20);
     if (!name) return toast(socket, 'Введите имя');
     let p = S.people.find(pl => pl.token === token);
@@ -585,7 +627,8 @@ io.on('connection', socket => {
   });
 
   // выбирающий игрок может сам нажать на ячейку у себя на телефоне
-  socket.on('pick', ({ t, i } = {}) => {
+  socket.on('pick', msg => {
+    const { t, i } = msg || {};
     if (S.phase !== 'board' || !actor(socket) || actor(socket) !== S.chooser) return;
     openQuestion(t, i);
   });
@@ -632,9 +675,10 @@ io.on('connection', socket => {
       else if (!m.instant) S.effects[id] = q.mod;                         // сработает на ответе на этот вопрос
       else if (!m.pick) changes = applyMod(base);                         // срабатывает сразу
       else if (comps().length > m.pick) { base.stage = 'mod-pick'; base.picks = []; } // сначала выбирает игроков
-      if (base.stage !== 'mod-pick') setAnswering(base, id);
+      if (base.stage !== 'mod-pick') setAnswering(base, id, REVEAL_FX_MS);
       return broadcast({ kind: 'mod', id, mod: q.mod, changes });
     }
+    snapshot();
     const reaction = now - q.buzzOpenedAt;
     for (const st of [stat(id), pstat(socket.data.personId)]) if (st.fastest == null || reaction < st.fastest) st.fastest = reaction;
     setAnswering(q, id);
@@ -649,7 +693,8 @@ io.on('connection', socket => {
     if (err) toast(socket, err);
   });
 
-  socket.on('auction', ({ action, amount } = {}) => {
+  socket.on('auction', msg => {
+    const { action, amount } = msg || {};
     const err = auctionAct(actor(socket), action, amount);
     if (err) toast(socket, err);
   });
@@ -675,17 +720,17 @@ io.on('connection', socket => {
     broadcast({ kind: 'final-answer', id });
   });
 
-  socket.on('host', (a = {}) => {
-    if (socket.data.role !== 'host') return;
+  socket.on('host', a => {
+    if (socket.data.role !== 'host' || !a) return;
     const q = S.q, f = S.final;
     switch (a.type) {
       case 'mediaOnPhones': S.mediaOnPhones = !!a.on; break;
       case 'mode':
         if (S.phase !== 'lobby' || !['solo', 'teams'].includes(a.mode)) return;
-        S.mode = a.mode;
+        S.mode = a.mode; history.length = 0;
         if (S.mode === 'teams') rebalance();
         break;
-      case 'teamsCount': if (S.phase === 'lobby') { setTeamsCount(Math.round(Number(a.n) || 2)); rebalance(); } break;
+      case 'teamsCount': if (S.phase === 'lobby') { history.length = 0; setTeamsCount(Math.round(Number(a.n) || 2)); rebalance(); } break;
       case 'renameTeam': { const t = S.teams.find(t => t.id === a.id); if (t && a.name) t.name = String(a.name).trim().slice(0, 20) || t.name; break; }
       case 'moveMember': { const p = person(a.id); if (p && S.teams.some(t => t.id === a.team)) p.team = a.team; break; }
       case 'shuffleTeams': {
@@ -698,13 +743,13 @@ io.on('connection', socket => {
       case 'modsPerRound': S.modsPerRound = Math.max(0, Math.min(10, Math.round((Number(a.n) || 0) / 2) * 2)); break; // чётное: поровну хороших и плохих
       case 'setPack':
         if (S.phase !== 'lobby') return;
-        try { S.pack = loadPack(a.id); S.packId = a.id; S.modsPerRound = S.pack.modifiersPerRound ?? 2; S.neutralPerRound = S.pack.neutralModifiersPerRound ?? 1; } catch (e) { return toast(socket, `Не удалось загрузить пак: ${e.message}`); }
+        try { S.pack = loadPack(a.id); S.packId = a.id; history.length = 0; S.modsPerRound = S.pack.modifiersPerRound ?? 2; S.neutralPerRound = S.pack.neutralModifiersPerRound ?? 1; } catch (e) { return toast(socket, `Не удалось загрузить пак: ${e.message}`); }
         break;
       case 'start':
         if (!S.pack) return toast(socket, 'Нет пака');
         if (!comps().length) return toast(socket, 'Нет ни одного игрока');
         if (S.mode === 'teams' && comps().length < 2) return toast(socket, 'Нужно хотя бы 2 команды с игроками');
-        S.phase = 'board'; S.roundIndex = 0; S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
+        S.phase = 'board'; S.roundIndex = 0; S.roundMods = {}; roundAt = Date.now(); S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
         S.people.forEach(p => { p.score = 0; }); S.teams.forEach(t => { t.score = 0; });
         S.chooser = comps()[Math.floor(Math.random() * comps().length)].id;
         assignMods();
@@ -712,7 +757,7 @@ io.on('connection', socket => {
       case 'kick': // удаляем человека (в командной игре команда остаётся)
         S.people = S.people.filter(p => p.id !== a.id);
         for (const s of io.sockets.sockets.values()) if (s.data.personId === a.id) { s.data.personId = null; s.emit('kicked'); }
-        if (!comp(S.chooser)) S.chooser = comps()[0]?.id || null;
+        dropGone();
         break;
       case 'score': { const p = comp(a.id); if (p) { snapshot(); p.score += Number(a.delta) || 0; } break; }
       case 'setScore': { const p = comp(a.id); if (p) { snapshot(); p.score = Math.round(Number(a.value) || 0); } break; }
@@ -722,7 +767,7 @@ io.on('connection', socket => {
       case 'open': if (S.phase === 'board') return openQuestion(a.t, a.i); return;
       case 'catTarget':
         if (!q || q.stage !== 'cat-pick' || !comp(a.id)) return;
-        q.target = a.id; setAnswering(q, a.id);
+        snapshot(); q.target = a.id; setAnswering(q, a.id);
         return broadcast({ kind: 'cat-target', id: a.id });
       case 'modPick': { // ведущий выбирает за игрока
         const err = modPick(a.id);
@@ -740,58 +785,62 @@ io.on('connection', socket => {
       }
       case 'auctionFinish': {
         if (!q || q.stage !== 'auction') return;
+        snapshot();
         const err = Auction.finish(q.auction);
-        if (err) return toast(socket, err);
+        if (err) { history.pop(); return toast(socket, err); }
         return auctionDone();
       }
       case 'stake':
         if (!q || q.stage !== 'stake-bet') return;
         if (a.target && comp(a.target)) {
-          q.target = a.target;
-          q.stakeMax = Math.max(q.price, comp(a.target).score);
+          stakeTarget(q, a.target);
           break;
         }
         return setStake(a.amount);
       case 'openBuzz':
         if (!q || (q.stage !== 'reading' && q.stage !== 'answering')) return;
-        openBuzz(q);
+        snapshot(); openBuzz(q);
         return broadcast({ kind: 'buzz-open' });
       case 'judge': return judge(!!a.correct);
       case 'usePass': return usePass(q?.answering);
-      case 'reveal': if (q?.type === 'mod') return burnMod(); if (q) { clearTimeout(buzzTimer); q.stage = 'reveal'; q.answering = null; } return broadcast({ kind: 'reveal' });
-      case 'back': closeQuestion(); break;
+      case 'reveal': if (!q || q.stage === 'reveal') return; snapshot(); if (q.type === 'mod') return burnMod(); { clearTimeout(buzzTimer); q.stage = 'reveal'; q.answering = null; } return broadcast({ kind: 'reveal' });
+      case 'back': if (!q) return; snapshot(); closeQuestion(); break;
       case 'nextRound':
-        closeQuestion();
+        // второй клик подряд не должен перескочить через раунд
+        if (!['board', 'question'].includes(S.phase) || Date.now() - roundAt < 800) return;
+        snapshot(); closeQuestion(); roundAt = Date.now();
         if (S.roundIndex + 1 < S.pack.rounds.length) { S.roundIndex++; S.phase = 'board'; assignMods(); return broadcast({ kind: 'round' }); }
         return startFinal();
       case 'prevRound':
-        if (S.roundIndex > 0) { closeQuestion(); S.roundIndex--; S.phase = 'board'; assignMods(); }
+        if (S.roundIndex > 0 && ['board', 'question'].includes(S.phase)) { snapshot(); closeQuestion(); S.roundIndex--; S.phase = 'board'; assignMods(); }
         break;
-      case 'final': return startFinal();
+      case 'final': if (!['board', 'question'].includes(S.phase)) return; snapshot(); return startFinal();
       case 'finalRemove': {
         if (!f || f.stage !== 'themes' || f.removed.includes(a.t)) return;
-        f.removed.push(a.t);
+        if (!S.pack.final.themes[a.t]) return;
+        snapshot(); f.removed.push(a.t);
         const left = S.pack.final.themes.map((_, i) => i).filter(i => !f.removed.includes(i));
         if (left.length === 1) { f.chosen = left[0]; f.stage = 'bets'; }
         return broadcast({ kind: 'final-remove' });
       }
       case 'finalParticipants':
         if (!f || f.stage !== 'themes' && f.stage !== 'bets') return;
-        f.participants = (a.ids || []).filter(player);
+        f.participants = (a.ids || []).filter(id => comp(id));
         break;
       case 'finalBet': {
         if (!f || !f.participants.includes(a.id)) return;
-        f.bets[a.id] = Math.max(0, Math.round(Number(a.amount) || 0));
+        f.bets[a.id] = Math.max(0, Math.min(comp(a.id)?.score || 0, Math.round(Number(a.amount) || 0)));
         break;
       }
       case 'finalQuestion':
         if (!f || f.stage !== 'bets') return;
+        snapshot();
         f.participants.forEach(id => { if (f.bets[id] == null) f.bets[id] = 0; });
         f.stage = 'question'; f.deadline = Date.now() + FINAL_SECONDS * 1000;
         return broadcast({ kind: 'final-question' });
       case 'finalReveal':
         if (!f || f.stage !== 'question') return;
-        f.stage = 'reveal';
+        snapshot(); f.stage = 'reveal';
         return broadcast({ kind: 'reveal' });
       case 'finalOpen': if (f && f.stage === 'reveal') f.opened[a.id] = true; break;
       case 'finalJudge': {
@@ -805,9 +854,10 @@ io.on('connection', socket => {
         stat(a.id).maxBet = Math.max(stat(a.id).maxBet, f.bets[a.id] || 0);
         return broadcast({ kind: a.correct ? 'right' : 'wrong', id: a.id });
       }
-      case 'end': return endGame();
+      case 'end': if (S.phase === 'lobby' || S.phase === 'end') return; snapshot(); return endGame();
       case 'reset':
-        S.phase = 'lobby'; S.q = null; S.final = null; S.used = {}; S.roundIndex = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
+        snapshot();
+        S.roundMods = {}; S.phase = 'lobby'; S.q = null; S.final = null; S.used = {}; S.roundIndex = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
         S.people.forEach(p => { p.score = 0; });
         S.teams.forEach(t => { t.score = 0; });
         break;
@@ -822,8 +872,9 @@ io.on('connection', socket => {
 function auctionAct(id, action, amount) {
   const q = S.q;
   if (!q || q.stage !== 'auction' || !id) return 'Сейчас не аукцион';
+  snapshot();
   const err = Auction.act(q.auction, comps(), id, action, amount);
-  if (err) return err;
+  if (err) { history.pop(); return err; }
   if (q.auction.done) return auctionDone();
   broadcast({ kind: 'auction-bid' });
   return null;
@@ -838,13 +889,24 @@ function auctionDone() {
   return null;
 }
 
+function stakeTarget(q, id) {
+  q.target = id;
+  q.stakeMax = Math.max(q.price, comp(id)?.score || 0);
+}
+
 function setStake(amount) {
   const q = S.q;
-  stat(q.target).maxBet = Math.max(stat(q.target).maxBet, Math.round(Number(amount) || 0));
+  snapshot();
   q.value = Math.max(q.stakeMin, Math.min(q.stakeMax, Math.round(Number(amount) || 0)));
+  stat(q.target).maxBet = Math.max(stat(q.target).maxBet, q.value);
   setAnswering(q, q.target);
   broadcast({ kind: 'stake-set' });
 }
+
+// Последний рубеж: одна непредвиденная ошибка не должна обрывать игру всем
+server.on('error', e => { console.error(e.message); process.exit(1); });
+process.on('uncaughtException', e => console.error('Ошибка:', e));
+process.on('unhandledRejection', e => console.error('Ошибка:', e));
 
 server.listen(PORT, () => { // без адреса: и IPv4, и IPv6 (в Docker localhost бывает ::1)
   const ip = lanAddress();

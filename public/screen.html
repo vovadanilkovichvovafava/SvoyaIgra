@@ -54,11 +54,23 @@
       }
       if (s.phase === 'board') return setHTML(main, `<div class="round-title title-glow">${esc(s.round.name)}</div>${renderBoard(s, false)}`);
       if (s.phase === 'question') {
-        if (setHTML(main, renderQuestion(s))) main.querySelectorAll('audio,video').forEach(m => m.play().catch(() => {}));
+        if (setHTML(main, renderQuestion(s))) playMedia(main, s.q.stage === 'reveal');
         return;
       }
-      if (s.phase === 'final') return setHTML(main, renderFinalScreen(s));
+      if (s.phase === 'final') { if (setHTML(main, renderFinalScreen(s))) playMedia(main); return; }
       if (s.phase === 'end') return setHTML(main, renderFinale(s));
+    }
+
+    // включаем музыку и видео; то, что уже было на экране, заново не запускаем (кроме показа ответа)
+    function playMedia(root, again = false) {
+      root.querySelectorAll('audio,video').forEach(m => {
+        if (m._kept && !again) return;
+        m.play().catch(e => {
+          if (e.name !== 'NotAllowedError') return;
+          toast('🔇 Браузер не даёт включить звук. Кликни по этому экрану один раз', 8000);
+          document.addEventListener('pointerdown', () => m.isConnected && m.play().catch(() => {}), { once: true });
+        });
+      });
     }
 
     function renderFinalScreen(s) {
@@ -95,7 +107,7 @@
 
     setInterval(() => {
       const el = $('#ftimer'), f = state?.final;
-      if (el && f?.deadline) { const left = Math.max(0, Math.ceil((f.deadline - Date.now()) / 1000)); el.textContent = left > 0 ? left : 'Время!'; }
+      if (el && f?.deadline) { const left = secondsLeft(f.deadline); el.textContent = left > 0 ? left : 'Время!'; }
     }, 250);
   </script>
 </body>

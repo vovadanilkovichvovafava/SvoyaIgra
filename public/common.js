@@ -19,6 +19,17 @@ socket.on('toast', t => toast(t));
 let clockOffset = 0;
 socket.on('state', s => { if (s.now) clockOffset = s.now - Date.now(); });
 const serverNow = () => Date.now() + clockOffset;
+const secondsLeft = deadline => Math.max(0, Math.ceil((deadline - serverNow()) / 1000));
+
+// связь пропала — говорим об этом, иначе экран выглядит живым, а кнопка не работает
+socket.on('disconnect', () => {
+  if (document.querySelector('.nolink')) return;
+  const el = document.createElement('div');
+  el.className = 'nolink';
+  el.textContent = 'Нет связи, переподключаюсь…';
+  document.body.appendChild(el);
+});
+socket.on('connect', () => document.querySelector('.nolink')?.remove());
 
 // полоска-таймер; обновляется сама, перерисовывать не нужно
 function timerBar(deadline, seconds, cls = '') {
@@ -27,7 +38,7 @@ function timerBar(deadline, seconds, cls = '') {
 }
 setInterval(() => {
   for (const el of document.querySelectorAll('.tbar')) {
-    const left = Math.max(0, +el.dataset.deadline - serverNow());
+    const left = Math.min(+el.dataset.total, Math.max(0, +el.dataset.deadline - serverNow()));
     el.firstChild.style.width = (100 * left / +el.dataset.total) + '%';
     el.lastChild.textContent = Math.ceil(left / 1000);
     el.classList.toggle('low', left < 3000);
@@ -150,9 +161,9 @@ function statusLine(s) {
 function renderFinale(s) {
   const f = s.finale || {};
   const sorted = [...s.players].sort((a, b) => b.score - a.score);
-  const winner = sorted[0];
+  const winner = sorted[0], winners = sorted.filter(p => p.score === winner.score);
   return `<div class="finale">
-    ${winner ? `<div class="badge" style="font-size:18px">Победитель: ${esc(winner.name)} — ${winner.score}</div>` : ''}
+    ${winner ? `<div class="badge" style="font-size:18px">${winners.length > 1 ? 'Победители' : 'Победитель'}: ${winners.map(p => esc(p.name)).join(', ')} — ${winner.score}</div>` : ''}
     <h1>${esc(f.title || 'Игра окончена!')}</h1>
     ${f.image ? `<img src="${esc(f.image)}" alt="" onerror="this.remove()">` : ''}
     ${f.message ? `<div class="message">${esc(f.message)}</div>` : ''}
@@ -227,11 +238,33 @@ function playFx(ev) {
   if (ev.kind === 'end') { confetti(7000); setTimeout(() => confetti(6000), 2500); }
 }
 
-// Перерисовываем блок только если разметка поменялась — иначе сбросятся видео/аудио и поля ввода
+// Перерисовываем блок, только если разметка поменялась. То, что в новой разметке осталось прежним,
+// не сбрасываем: музыка играет дальше, картинка не мигает, набранный текст и открытые списки на месте.
 function setHTML(el, html) {
   if (el._html === html) return false;
   el._html = html;
-  el.innerHTML = html;
+  const media = [...el.querySelectorAll('img, audio, video')].map(m => ({ m, key: m.outerHTML, playing: m.paused === false && !m.ended }));
+  const opened = [...el.querySelectorAll('details')].map(d => d.open);
+  const a = document.activeElement, typing = a?.id && el.contains(a) && a.matches('input, textarea') ? { id: a.id, value: a.value } : null;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const kept = [];
+  for (const node of tpl.content.querySelectorAll('img, audio, video')) {
+    const k = media.findIndex(x => x.key === node.outerHTML);
+    if (k < 0) continue;
+    const slot = document.createElement('i');
+    node.replaceWith(slot);
+    kept.push({ slot, ...media.splice(k, 1)[0] });
+  }
+  el.replaceChildren(tpl.content);
+  for (const { slot, m, playing } of kept) {
+    slot.replaceWith(m);
+    m._kept = true;
+    if (playing) m.play().catch(() => {});
+  }
+  el.querySelectorAll('details').forEach((d, i) => { if (opened[i]) d.open = true; });
+  const field = typing && document.getElementById(typing.id);
+  if (field) { field.value = typing.value; field.focus(); }
   return true;
 }
 
