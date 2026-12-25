@@ -546,7 +546,7 @@ function judge(correct) {
   q.tried.push(q.answering);
   q.answering = null;
   const othersLeft = comps().some(pl => !q.tried.includes(pl.id));
-  if (q.type === 'normal' && othersLeft) {
+  if (q.type === 'normal' && othersLeft && !q.oneTry) { // oneTry: вопрос «или — или», вторая попытка была бы подарком
     openBuzz(q);
   } else {
     q.stage = 'reveal';
