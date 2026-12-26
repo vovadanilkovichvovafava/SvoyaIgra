@@ -130,10 +130,10 @@
 
 | Цена | Вопрос | Ответ |
 |---|---|---|
-| 200 🖼 | ЧМ-2010 в ЮАР. Из-за этих дудок у телевизоров выключали звук. Как они называются? | Вувузелы — _Сосед с перфоратором нервно курит._ |
+| 200 🖼 | 1986 год, Аргентина — Англия. Мяч сейчас влетит в ворота. Как прозвали этот гол? | «Рука Бога» — _Марадона забил рукой, судья не заметил._ |
 | 400 🖼 | Чемпионат мира 2010 года, звезда на фото. Чем он прославился? | Угадывал победителей матчей — _Осьминог Пауль. В казик его бы не пустили._ |
 | 600 🖼 | Финал ЧМ-2006, последний матч великого игрока. Кто это и что он сделал? | Зидан ударил соперника головой — _Маттерацци. Красная карточка, карьера окончена._ |
-| 800 🖼 | 1986 год, Аргентина — Англия. Мяч сейчас влетит в ворота. Как прозвали этот гол? | «Рука Бога» — _Марадона забил рукой, судья не заметил._ |
+| 800 🖼 | Финал Евро-2004. Команда в белом сейчас забьёт хозяевам и станет чемпионом, хотя в неё никто не верил. Что за сборная? | Греция — _1:0 против Португалии. Букмекеры плакали._ |
 | 1000 🖼 | 2014 год, полуфинал в Бразилии. Немцы устали обниматься. Какой счёт? | 7:1 — _Стадион плакал. Угадавшему только «много» — засчитываем улыбку, не очки._ |
 
 ### Фильм: описал как смог
@@ -257,6 +257,10 @@
 | Логистика | Как называется компания межпланетной доставки в «Футураме»? | «Межпланетный экспресс» (Planet Express) |
 | Сериалы | Как называется кофейня, где сидят герои сериала «Друзья»? | Central Perk («Центральная кофейня») |
 | Кино | Герой какого фильма говорил: «Я сделаю ему предложение, от которого он не сможет отказаться»? | «Крёстный отец» |
+| Музыка | Кто в группе The Beatles играл на барабанах? | Ринго Старр |
+| Еда | Какая пряность считается самой дорогой в мире? | Шафран |
+| Космос | На какой планете Солнечной системы сутки длятся дольше, чем год? | На Венере |
+| Животные | Какое млекопитающее умеет по-настоящему летать, а не просто планировать? | Летучая мышь |
 | Задача со звёздочкой | На каком месте вы окажетесь, если обгоните того, кто бежит третьим? | На третьем |
 
 ## Источники фото
@@ -269,10 +273,10 @@
 - [Dominos pizza logo.svg](https://commons.wikimedia.org/wiki/File:Dominos_pizza_logo.svg) — товарный знак владельца, Public domain
 - [Lay's logo 2019.svg](https://commons.wikimedia.org/wiki/File:Lay%27s_logo_2019.svg) — товарный знак владельца, Public domain
 - [Chupa Chups logo.svg](https://commons.wikimedia.org/wiki/File:Chupa_Chups_logo.svg) — товарный знак владельца, Public domain
-- [Vuvuzelas 1.jpg](https://commons.wikimedia.org/wiki/File:Vuvuzelas_1.jpg) — Caldwella, CC BY-SA 3.0
+- [Maradona shilton mano dios.jpg](https://commons.wikimedia.org/wiki/File:Maradona_shilton_mano_dios.jpg) — Eduardo Forte Or Ricardo Alfieri Jr Or Gerardo Horovitz Or Marcelo Figueras, Public domain
 - [Oktopus-Orakel Paul mit Schuh.JPG](https://commons.wikimedia.org/wiki/File:Oktopus-Orakel_Paul_mit_Schuh.JPG) — Tilla, CC BY-SA 3.0
 - [Zidaneheadbutt.jpg](https://en.wikipedia.org/wiki/File:Zidaneheadbutt.jpg) — EPA, не свободная лицензия, взято из английской Википедии
-- [Maradona shilton mano dios.jpg](https://commons.wikimedia.org/wiki/File:Maradona_shilton_mano_dios.jpg) — Eduardo Forte Or Ricardo Alfieri Jr Or Gerardo Horovitz Or Marcelo Figueras, Public domain
+- [Charisteas' Siegtreffer im Finale der Euro 2004.jpg](https://commons.wikimedia.org/wiki/File:Charisteas%27_Siegtreffer_im_Finale_der_Euro_2004.jpg) — Fritz Duras, CC BY-SA 3.0
 - [Brazil vs Germany, in Belo Horizonte 05.jpg](https://commons.wikimedia.org/wiki/File:Brazil_vs_Germany,_in_Belo_Horizonte_05.jpg) — Agência Brasil, CC BY 3.0 br
 - [NeoTheMatrix.jpg](https://en.wikipedia.org/wiki/File:NeoTheMatrix.jpg) — кадр из фильма, права у студии, не свободная лицензия, взято из английской Википедии
 - [Doc_Brown.JPG](https://en.wikipedia.org/wiki/File:Doc_Brown.JPG) — кадр из фильма, права у студии, не свободная лицензия, взято из английской Википедии
