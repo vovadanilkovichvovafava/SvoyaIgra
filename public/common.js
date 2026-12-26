@@ -170,9 +170,20 @@ function renderFinale(s) {
     ${f.audio ? `<audio src="${esc(f.audio)}" controls autoplay></audio>` : ''}
     <div style="width:min(800px,100%)">${renderScores(s)}</div>
     ${s.awards?.length ? `<h2 class="awards-title">Награды</h2><div class="awards">${s.awards.map((x, k) =>
-      `<div class="award" style="animation-delay:${0.6 + k * 0.35}s"><div class="e">${x.emoji}</div><div class="t">${esc(x.title)}</div>
-        <div class="n">${esc(x.name)}</div><div class="d">${esc(x.detail)}</div></div>`).join('')}</div>` : ''}
+      `<div class="award" style="animation-delay:${0.4 + k * 0.12}s"><div class="e">${x.emoji}</div><div class="t">${esc(x.title)}</div>
+        <div class="n">${x.names.map(esc).join(' и ')}</div><div class="d">${esc(x.detail)}</div></div>`).join('')}</div>` : ''}
   </div>`;
+}
+
+// Вручение наград: заставка → номинация → победитель → … → главный приз
+function renderCeremony(s) {
+  const c = s.ceremony;
+  if (c.kind === 'intro') return `<div class="ceremony"><div class="cer-e">🏆</div><h1>Церемония награждения</h1><div class="cer-d">Номинаций сегодня: ${c.total}</div></div>`;
+  if (c.kind === 'grand') return `<div class="ceremony"><div class="cer-k">И главный приз вечера</div><div class="cer-e">👑</div><h1>Победитель игры</h1><div class="cer-wait">Это…</div></div>`;
+  const open = c.open;
+  return `<div class="ceremony ${open ? 'open' : ''}"><div class="cer-k">Номинация ${c.k + 1} из ${c.total}</div>
+    <div class="cer-e">${c.emoji}</div><h1>${esc(c.title)}</h1>
+    ${open ? `<div class="cer-n">${c.names.map(esc).join(' и ')}</div><div class="cer-d">${esc(c.detail)}</div>` : '<div class="cer-wait">Награду получает…</div>'}</div>`;
 }
 
 // ---------- звуки (без файлов, синтез) ----------
@@ -200,6 +211,10 @@ const SFX = {
   'buzz-open': () => beep([1200], 0.06, 'sine', 0, 0.1),
   timeout: () => beep([440, 330, 220], 0.16, 'triangle', 0.02, 0.14),
   round: () => beep([392, 523, 659, 784], 0.12, 'triangle', 0.03, 0.14),
+  'award-start': () => beep([392, 523, 659, 784, 1047], 0.16, 'triangle', 0.02),
+  'award-title': () => beep(Array.from({ length: 22 }, (_, k) => (k % 2 ? 95 : 120)), 0.05, 'square', 0.015, 0.1), // барабанная дробь
+  'award-open': () => beep([523, 523, 523, 698, 880, 1047], 0.13, 'triangle', 0.02),
+  'award-grand': () => beep(Array.from({ length: 40 }, (_, k) => (k % 2 ? 90 : 115) + k), 0.05, 'square', 0.015, 0.1),
   end: () => beep([523, 523, 587, 523, 698, 659], 0.18, 'triangle', 0.05), // «Happy Birthday» — первые ноты
 };
 // разблокируем звук на iOS первым касанием
@@ -235,6 +250,7 @@ function playFx(ev) {
   if (!ev) return;
   if (ev.kind === 'cat' || ev.kind === 'stake') SFX.special();
   else if (SFX[ev.kind]) SFX[ev.kind]();
+  if (ev.kind === 'award-open') confetti(3000);
   if (ev.kind === 'end') { confetti(7000); setTimeout(() => confetti(6000), 2500); }
 }
 

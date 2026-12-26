@@ -88,6 +88,7 @@
       else if (ev.kind === 'wrong' && ev.id === state?.you) { SFX.wrong(); navigator.vibrate?.([80, 60, 80]); }
       else if (ev.kind === 'buzz-open') navigator.vibrate?.(40);
       else if (ev.kind === 'end') playFx(ev);
+      else if (ev.kind === 'award-open' && state?.ceremony?.mine) { SFX.right(); confetti(3000); navigator.vibrate?.([200, 100, 400]); }
       else if (ev.kind === 'timeout') SFX.timeout();
       if (ev.kind === 'round') { SFX.round(); roundIntro(state); }
       if (ev.kind === 'mod') { navigator.vibrate?.(200); modReveal(state, ev); }
@@ -221,7 +222,8 @@
           info = j == null ? 'Ведущий проверяет ответы…' : j ? '✅ Верно!' : '❌ Увы…';
         }
       } else if (s.phase === 'end') {
-        q = renderFinale(s);
+        q = s.ceremony ? renderCeremony(s) : renderFinale(s);
+        if (s.ceremony?.mine) info = s.mode === 'teams' ? '🏆 Это ваша команда! За наградой!' : '🏆 Это ты! Выходи за наградой!';
       }
 
       if (s.phase === 'question' && ['buzz', 'answering'].includes(s.q.stage)) info += statusLine(s).match(/<div class="tbar[\s\S]*$/)?.[0] || '';

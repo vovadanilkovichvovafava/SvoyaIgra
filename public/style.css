@@ -267,6 +267,17 @@ canvas.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 40; 
 .award .n { font-size: clamp(18px, 2vw, 26px); font-weight: 900; text-transform: uppercase; margin-top: 4px; }
 .award .d { font-size: 13px; color: var(--muted); }
 
+.ceremony { text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; padding: 16px; min-height: 46vh; }
+.ceremony h1 { font-size: clamp(30px, 6vw, 96px); line-height: 1.05; color: var(--gold); text-transform: uppercase; text-shadow: 0 0 30px rgba(255,180,0,.5); }
+.cer-k { font-size: clamp(14px, 1.8vw, 28px); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+.cer-e { font-size: clamp(70px, 12vw, 190px); line-height: 1.05; animation: specialIn .6s cubic-bezier(.2,1.6,.4,1); }
+.cer-wait { font-size: clamp(20px, 3vw, 48px); font-weight: 700; animation: pulse 1.1s infinite; }
+.cer-n { font-size: clamp(36px, 7.5vw, 120px); line-height: 1.05; font-weight: 900; text-transform: uppercase; overflow-wrap: anywhere; padding: 1.5vh 4vw;
+  background: linear-gradient(180deg, var(--cell-top), var(--cell-bot)); border: 3px solid var(--gold); box-shadow: 0 0 80px rgba(255,198,26,.6); animation: specialIn .6s cubic-bezier(.2,1.6,.4,1); }
+.cer-d { font-size: clamp(18px, 2.6vw, 40px); }
+.ceremony.open h1 { font-size: clamp(22px, 3.6vw, 56px); }
+.ceremony.open .cer-e { font-size: clamp(50px, 7vw, 110px); animation: none; }
+
 /* ---------- команды ---------- */
 .score.team { border-top: 6px solid var(--team); }
 .score .members { font-size: clamp(11px, 1vw, 14px); color: var(--muted); padding: 2px 8px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

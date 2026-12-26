@@ -66,7 +66,7 @@
         <div class="plist" id="plist"></div>
         <div class="panel muted" style="font-size:14px">
           Нажми на очки игрока, чтобы задать их вручную. «✋» — передать выбор вопроса.<br><br>
-          <b>Клавиши:</b> Пробел — открыть кнопки · Y — верно · N — неверно · R — ответ · Enter — к табло · Ctrl+Z — отменить
+          <b>Клавиши:</b> Пробел — открыть кнопки · Y — верно · N — неверно · R — ответ · Enter — к табло · на награждении Пробел — дальше · Ctrl+Z — отменить
         </div>
       </aside>
     </div>
@@ -128,6 +128,7 @@
       const q = state.q, k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || k === 'z' || k === 'я')) { e.preventDefault(); return send('undo'); }
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (state.ceremony && [' ', 'enter', 'arrowright', 'pagedown'].includes(k)) { e.preventDefault(); return send('ceremonyNext'); }
       if (state.phase === 'question' && q) {
         if (k === ' ' && (q.stage === 'reading')) { e.preventDefault(); return send('openBuzz'); }
         if ((k === 'y' || k === 'н') && q.stage === 'answering') return send('judge', { correct: true });
@@ -345,12 +346,27 @@
       }
       if (f.stage === 'reveal') {
         const all = f.participants.every(id => f.judged[id] != null);
-        c += all ? `<button class="btn gold big" data-a="end">🎉 Итоги и поздравление</button>` : `<span class="status">Открывай ответы по одному и отмечай ✓ / ✗</span>`;
+        c += all ? `<button class="btn gold big" data-a="end">🏆 Награждение и итоги</button>` : `<span class="status">Открывай ответы по одному и отмечай ✓ / ✗</span>`;
       }
       setHTML($('#controls'), c + '</div>');
     }
 
+    // Вручение: ведущий заранее видит, какую номинацию объявлять и кому вручать
+    function renderCeremonyHost(s) {
+      const c = s.ceremony, nx = c.next, names = a => a.names.map(esc).join(' и ');
+      let hint, label;
+      if (c.kind === 'grand') { hint = 'Осталось объявить победителя игры'; label = '🎉 Объявить победителя игры'; }
+      else if (c.kind === 'award' && !c.open) { hint = `Награду получает: <b>${names(c)}</b> · ${esc(c.detail)}`; label = '🏆 Показать, кто победил'; }
+      else if (nx.kind === 'award') { hint = `Объявляй номинацию: <b>${nx.emoji} ${esc(nx.title)}</b>`; label = '🏅 Показать номинацию'; }
+      else { hint = 'Номинации закончились. Дальше — главный приз'; label = '👑 К главному призу'; }
+      setHTML($('#main'), renderCeremony(s));
+      setHTML($('#controls'), `<div class="status" style="margin-bottom:10px">${hint} <span class="muted">(видишь только ты)</span></div>
+        <div class="row"><button class="btn gold big" data-a="ceremonyNext">${label}</button><span class="spacer" style="flex:1"></span>
+        <button class="btn small" data-a="ceremonySkip">Сразу к итогам</button></div>`);
+    }
+
     function renderEnd(s) {
+      if (s.ceremony) return renderCeremonyHost(s);
       setHTML($('#main'), renderFinale(s));
       setHTML($('#controls'), `<div class="row"><button class="btn" onclick="confetti(5000)">🎊 Ещё конфетти</button></div>`);
     }

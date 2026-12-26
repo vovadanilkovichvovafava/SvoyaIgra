@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
 const Mods = require('./modifiers');
+const Awards = require('./awards');
 const Auction = require('./auction');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -80,6 +81,7 @@ const S = {
   final: null,
   mods: {},             // модификаторы текущего раунда: "t:i" -> id
   roundMods: {},        // то же по раундам: вернулись в раунд — модификаторы лежат там же
+  ceremony: null,       // вручение наград в конце: { list, step }, см. ceremonyView()
   stats: {},            // статистика участников для наград в конце: id участника -> {...}
   passes: {},           // у кого есть неиспользованный пропуск вопроса: id участника -> true
   sleep: {},            // кто пропускает следующий вопрос: id участника -> true
@@ -218,8 +220,13 @@ function view(role, personId) {
     }
   }
 
-  if (S.phase === 'end' && S.pack?.finale) v.finale = S.pack.finale;
-  if (S.phase === 'end') v.awards = awards();
+  if (S.phase === 'end') {
+    if (S.ceremony && !S.ceremony.done) v.ceremony = ceremonyView(host, playerId);
+    else {
+      if (S.pack?.finale) v.finale = S.pack.finale;
+      v.awards = (S.ceremony?.list || []).map(({ emoji, title, names, detail }) => ({ emoji, title, names, detail }));
+    }
+  }
   return v;
 }
 
@@ -307,6 +314,7 @@ function isOnline(compId) {
 }
 
 function broadcast(event) {
+  trackScores();
   for (const s of io.sockets.sockets.values()) {
     if (!s.data.role) continue;
     s.emit('state', view(s.data.role, s.data.personId));
@@ -408,7 +416,7 @@ function setAnswering(q, id, delay = 0) {
 const history = [];
 function snapshot() {
   history.push(JSON.stringify({ scores: [...S.people, ...S.teams].map(x => [x.id, x.score]), q: S.q, chooser: S.chooser, used: S.used, phase: S.phase, final: S.final, usedMods: S.usedMods, effects: S.effects, passes: S.passes, sleep: S.sleep,
-    roundIndex: S.roundIndex, mods: S.mods, roundMods: S.roundMods, seenMods: S.seenMods, stats: S.stats }));
+    roundIndex: S.roundIndex, mods: S.mods, roundMods: S.roundMods, seenMods: S.seenMods, stats: S.stats, ceremony: S.ceremony }));
   if (history.length > 100) history.shift();
 }
 function undo() {
@@ -419,7 +427,7 @@ function undo() {
   const old = new Map(o.scores);
   for (const x of [...S.people, ...S.teams]) if (old.has(x.id)) x.score = old.get(x.id);
   Object.assign(S, { q: o.q, chooser: o.chooser, used: o.used, phase: o.phase, final: o.final, usedMods: o.usedMods || [], effects: o.effects || {}, passes: o.passes || {}, sleep: o.sleep || {},
-    roundIndex: o.roundIndex, mods: o.mods, roundMods: o.roundMods, seenMods: o.seenMods, stats: o.stats });
+    roundIndex: o.roundIndex, mods: o.mods, roundMods: o.roundMods, seenMods: o.seenMods, stats: o.stats, ceremony: o.ceremony || null });
   dropGone(); // за это время кого-то могли удалить
   if (S.q && S.q.stage === 'buzz') openBuzz(S.q);
   return true;
@@ -491,39 +499,50 @@ function previewDeltas(q) {
 
 // ---------- статистика и награды ----------
 
-function stat(id) {
-  return S.stats[id] || (S.stats[id] = { fastest: null, falseStarts: 0, mods: 0, maxBet: 0, right: 0, wrong: 0 });
-}
-
+const stat = id => S.stats[id] || (S.stats[id] = Awards.blank());
 // личная статистика человека (для «пальцевых» наград в командной игре)
-function pstat(personId) {
-  const k = 'person:' + personId;
-  return S.stats[k] || (S.stats[k] = { fastest: null, falseStarts: 0, mods: 0 });
+const pstat = personId => stat('person:' + personId);
+
+// самые низкие и высокие очки за игру — для «Камбэка»
+function trackScores() {
+  if (!['board', 'question', 'final'].includes(S.phase)) return;
+  for (const p of comps()) {
+    const st = stat(p.id);
+    st.low = Math.min(st.low, p.score);
+    st.high = Math.max(st.high, p.score);
+  }
 }
 
-function awards() {
-  const list = [];
-  // «пальцевые» награды — всегда конкретному человеку, командные (знаток, риск, ошибки) — участнику
-  const personal = new Set(['fastest', 'falseStarts', 'mods']);
-  const best = (key, pickMin = false) => {
-    let top = null;
-    const usePeople = S.mode === 'teams' && personal.has(key);
-    for (const p of usePeople ? S.people : comps()) {
-      const st = usePeople ? S.stats['person:' + p.id] : S.stats[p.id];
-      const v = st?.[key];
-      if (v == null || (!pickMin && v <= 0)) continue;
-      if (!top || (pickMin ? v < top.v : v > top.v)) top = { id: p.id, name: p.name, v };
-    }
-    return top;
+// ---------- вручение наград ----------
+// Каждый клик — шаг: 0 — заставка, дальше по два шага на награду (номинация, победитель), потом — главный приз
+// и итоги. Ведущий видит следующую номинацию заранее, остальные — только то, что уже открыто.
+
+function ceremonyView(host, playerId) {
+  const c = S.ceremony, n = c.list.length;
+  const at = step => {
+    if (step < 1) return { kind: 'intro' };
+    if (step > 2 * n) return { kind: 'grand' };
+    const k = Math.ceil(step / 2) - 1, a = c.list[k], open = step % 2 === 0;
+    return { kind: 'award', k, open, emoji: a.emoji, title: a.title,
+      ...(open || host ? { names: a.names, detail: a.detail, mine: open && a.ids.includes(playerId) } : {}) };
   };
-  const add = (emoji, title, key, detail, pickMin) => { const b = best(key, pickMin); if (b) list.push({ emoji, title, name: b.name, detail: detail(b.v) }); };
-  add('⚡', 'Самый быстрый палец', 'fastest', v => `нажал(а) за ${(v / 1000).toFixed(2)} с`, true);
-  add('🧠', 'Главный знаток', 'right', v => `верных ответов: ${v}`);
-  add('🎲', 'Самый рисковый', 'maxBet', v => `ставка ${v}`);
-  add('🎰', 'Любимчик рулетки', 'mods', v => `модификаторов: ${v}`);
-  add('🤦', 'Король фальстартов', 'falseStarts', v => `фальстартов: ${v}`);
-  add('🙈', 'Смелость города берёт', 'wrong', v => `ошибок: ${v}`);
-  return list;
+  return { ...at(c.step), step: c.step, total: n, next: host && c.step <= 2 * n ? at(c.step + 1) : undefined };
+}
+
+function ceremonyNext() {
+  const c = S.ceremony;
+  if (S.phase !== 'end' || !c || c.done || Date.now() - (c.at || 0) < 500) return; // двойной клик — один шаг
+  snapshot();
+  c.at = Date.now();
+  if (c.step > 2 * c.list.length) return ceremonyFinish();
+  c.step++;
+  const { kind, open } = ceremonyView(false);
+  broadcast({ kind: kind === 'grand' ? 'award-grand' : open ? 'award-open' : 'award-title' });
+}
+
+function ceremonyFinish() {
+  S.ceremony.done = true;
+  broadcast({ kind: 'end' });
 }
 
 // Пропуск: отвечающий не отвечает, но забирает очки за вопрос. На аукцион и вопрос со ставкой не действует.
@@ -543,9 +562,10 @@ function judge(correct) {
   if (!q || q.stage !== 'answering' || !q.answering) return;
   snapshot();
   const p = comp(q.answering);
-  if (p) p.score += Mods.judgeDelta(S.effects[q.answering], q.value, correct);
+  const delta = Mods.judgeDelta(S.effects[q.answering], q.value, correct);
+  if (p) p.score += delta;
   delete S.effects[q.answering];
-  stat(q.answering)[correct ? 'right' : 'wrong']++;
+  Awards.record(stat(q.answering), correct, { delta, theme: q.theme, steal: q.tried.some(id => !q.slept?.includes(id)) });
   if (correct) {
     S.chooser = q.answering;
     q.stage = 'reveal';
@@ -579,9 +599,13 @@ function startFinal() {
 }
 
 function endGame() {
+  trackScores();
   S.q = null;
   S.phase = 'end';
-  broadcast({ kind: 'end' });
+  const list = Object.values(S.stats).some(st => st.right || st.wrong || st.buzzes) // ни одного ответа — вручать нечего
+    ? Awards.build(S.stats, comps(), S.mode === 'teams' ? S.people.filter(p => p.team) : null) : [];
+  S.ceremony = { list, step: 0, done: !list.length };
+  broadcast({ kind: S.ceremony.done ? 'end' : 'award-start' });
 }
 
 // ---------- обработчики ----------
@@ -661,6 +685,8 @@ io.on('connection', socket => {
     }
     if (q.stage === 'answering' && q.answering !== id && q.race[id] == null && q.type === 'normal') {
       q.race[id] = now - q.buzzAt; // на сколько опоздал — для интереса
+      stat(id).late++;
+      pstat(socket.data.personId).late++;
       return broadcast();
     }
     if (q.stage !== 'buzz') return;
@@ -670,9 +696,12 @@ io.on('connection', socket => {
       snapshot();
       clearTimeout(buzzTimer);
       retireMod(q.mod);
-      stat(id).mods++;
-      pstat(socket.data.personId).mods++;
       const m = Mods.MODS[q.mod];
+      for (const st of [stat(id), pstat(socket.data.personId)]) {
+        st.mods++;
+        if (m.good === true) st.goodMods++;
+        if (m.good === false) st.badMods++;
+      }
       // открываем вопрос ячейки: первым отвечает тот, кто забрал модификатор
       const base = q.base;
       base.mod = q.mod;
@@ -688,10 +717,17 @@ io.on('connection', socket => {
     }
     snapshot();
     const reaction = now - q.buzzOpenedAt;
-    for (const st of [stat(id), pstat(socket.data.personId)]) if (st.fastest == null || reaction < st.fastest) st.fastest = reaction;
+    for (const st of [stat(id), pstat(socket.data.personId)]) {
+      st.buzzes++;
+      if (st.fastest == null || reaction < st.fastest) st.fastest = reaction;
+      if (reaction > st.slowest) st.slowest = reaction;
+    }
     setAnswering(q, id);
     broadcast({ kind: 'buzz', id });
   });
+
+  // награды можно листать и кликом по общему экрану
+  socket.on('ceremony-next', () => { if (socket.data.role === 'screen') ceremonyNext(); });
 
   socket.on('use-pass', () => usePass(actor(socket)));
 
@@ -757,7 +793,7 @@ io.on('connection', socket => {
         if (!S.pack) return toast(socket, 'Нет пака');
         if (!comps().length) return toast(socket, 'Нет ни одного игрока');
         if (S.mode === 'teams' && comps().length < 2) return toast(socket, 'Нужно хотя бы 2 команды с игроками');
-        S.phase = 'board'; S.roundIndex = 0; S.roundMods = {}; roundAt = Date.now(); S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = playedMods; playedMods = []; S.stats = {};
+        S.phase = 'board'; S.roundIndex = 0; S.roundMods = {}; roundAt = Date.now(); S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = playedMods; playedMods = []; S.stats = {}; S.ceremony = null;
         S.people.forEach(p => { p.score = 0; }); S.teams.forEach(t => { t.score = 0; });
         S.chooser = comps()[Math.floor(Math.random() * comps().length)].id;
         assignMods();
@@ -775,7 +811,7 @@ io.on('connection', socket => {
       case 'open': if (S.phase === 'board') return openQuestion(a.t, a.i); return;
       case 'catTarget':
         if (!q || q.stage !== 'cat-pick' || !comp(a.id)) return;
-        snapshot(); q.target = a.id; setAnswering(q, a.id);
+        snapshot(); q.target = a.id; stat(a.id).cats++; setAnswering(q, a.id);
         return broadcast({ kind: 'cat-target', id: a.id });
       case 'modPick': { // ведущий выбирает за игрока
         const err = modPick(a.id);
@@ -857,15 +893,18 @@ io.on('connection', socket => {
         snapshot();
         f.opened[a.id] = true;
         f.judged[a.id] = !!a.correct;
-        p.score += (a.correct ? 1 : -1) * (f.bets[a.id] || 0);
-        stat(a.id)[a.correct ? 'right' : 'wrong']++;
+        const delta = (a.correct ? 1 : -1) * (f.bets[a.id] || 0);
+        p.score += delta;
+        Awards.record(stat(a.id), !!a.correct, { delta });
         stat(a.id).maxBet = Math.max(stat(a.id).maxBet, f.bets[a.id] || 0);
         return broadcast({ kind: a.correct ? 'right' : 'wrong', id: a.id });
       }
+      case 'ceremonyNext': return ceremonyNext();
+      case 'ceremonySkip': if (S.phase !== 'end' || !S.ceremony || S.ceremony.done) return; snapshot(); return ceremonyFinish();
       case 'end': if (S.phase === 'lobby' || S.phase === 'end') return; snapshot(); return endGame();
       case 'reset':
         snapshot();
-        S.roundMods = {}; S.phase = 'lobby'; S.q = null; S.final = null; S.used = {}; S.roundIndex = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
+        S.roundMods = {}; S.phase = 'lobby'; S.q = null; S.final = null; S.used = {}; S.roundIndex = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {}; S.ceremony = null;
         S.people.forEach(p => { p.score = 0; });
         S.teams.forEach(t => { t.score = 0; });
         break;

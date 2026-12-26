@@ -16,6 +16,19 @@
     .fanswers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 2vh; }
     .fanswer { text-align: center; padding: 18px; }
     .fanswer .a { font-size: clamp(18px, 2vw, 30px); font-weight: 700; margin: 8px 0; min-height: 1.3em; }
+    body.clickable { cursor: pointer; }
+    /* итоги целиком на одном экране, даже когда наград много */
+    .finale { gap: 1.6vh; padding: 1vh 16px; }
+    .finale h1 { font-size: min(6vw, 11vh); }
+    .finale .message { font-size: min(2vw, 3.4vh); }
+    .finale img { max-height: 26vh; }
+    .finale .awards-title { font-size: min(2.4vw, 4vh); margin: 0; }
+    .finale .awards { width: 100%; max-width: 1500px; grid-template-columns: repeat(auto-fit, minmax(max(130px, 11%), 1fr)); gap: 1vh; }
+    .finale .award { padding: .8vh 6px; }
+    .finale .award .e { font-size: 3.6vh; }
+    .finale .award .t { font-size: max(10px, 1.55vh); margin-top: 2px; }
+    .finale .award .n { font-size: 2.5vh; margin-top: 2px; }
+    .finale .award .d { font-size: max(10px, 1.6vh); }
     #fs { position: fixed; right: 12px; bottom: 12px; opacity: .35; }
     #fs:hover { opacity: 1; }
   </style>
@@ -29,6 +42,13 @@
   <script src="/socket.io/socket.io.js"></script>
   <script src="/common.js"></script>
   <script>
+    // награды: клик по экрану, пробел или кнопка пульта для презентаций — следующий шаг
+    const ceremonyNext = () => state?.ceremony && socket.emit('ceremony-next');
+    document.addEventListener('click', e => { if (!e.target.closest('button, audio, video')) ceremonyNext(); });
+    document.addEventListener('keydown', e => {
+      if (e.repeat || !state?.ceremony || !['Space', 'Enter', 'NumpadEnter', 'ArrowRight', 'PageDown'].includes(e.code || e.key)) return;
+      e.preventDefault(); ceremonyNext();
+    });
     let joinInfo = null;
     const loadJoinInfo = () => fetch('/api/join-info').then(r => r.json()).then(j => { joinInfo = j; state && render(state); });
     loadJoinInfo();
@@ -58,7 +78,8 @@
         return;
       }
       if (s.phase === 'final') { if (setHTML(main, renderFinalScreen(s))) playMedia(main); return; }
-      if (s.phase === 'end') return setHTML(main, renderFinale(s));
+      document.body.classList.toggle('clickable', !!s.ceremony);
+      if (s.phase === 'end') return setHTML(main, s.ceremony ? renderCeremony(s) : renderFinale(s));
     }
 
     // включаем музыку и видео; то, что уже было на экране, заново не запускаем (кроме показа ответа)
