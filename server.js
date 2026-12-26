@@ -87,7 +87,7 @@ const S = {
   effects: {},          // пойманные модификаторы, ждущие ответа участника: id участника -> modId
   modsPerRound: 2,
   neutralPerRound: 1,
-  usedMods: [],          // уже пойманные за игру — больше не выпадают
+  usedMods: [],          // уже сыгравшие или сгоревшие за игру — больше не выпадают
   mediaOnPhones: ONLINE, // играть музыку/видео прямо на телефонах (нужно, когда игроки не в одной комнате)
 };
 
@@ -169,7 +169,7 @@ function view(role, personId) {
       name: r.name,
       themes: r.themes.map((t, ti) => ({
         name: t.name,
-        cells: t.questions.map((q, qi) => ({ price: q.price, used: !!S.used[`${S.roundIndex}:${ti}:${qi}`], mod: host ? S.mods[`${ti}:${qi}`] : undefined })),
+        cells: t.questions.map((q, qi) => ({ price: q.price, used: !!S.used[`${S.roundIndex}:${ti}:${qi}`], mod: host && !S.usedMods.includes(S.mods[`${ti}:${qi}`]) ? S.mods[`${ti}:${qi}`] : undefined })),
       })),
     };
   }
@@ -342,7 +342,7 @@ function openQuestion(t, i) {
     S.sleep = {};
   }
   const modId = S.mods[`${t}:${i}`];
-  if (modId) {
+  if (modId && !S.usedMods.includes(modId)) { // выбывший мог остаться лежать в другом раунде
     // ячейка-модификатор: сначала только «МОДИФИКАТОР» и открытые кнопки. Кто первый нажал — забирает его
     // и первым отвечает на вопрос этой ячейки (вопрос лежит в base и до этого никому не показывается)
     S.q = { t, i, type: 'mod', mod: modId, modOwner: null, theme: r.themes[t].name, price: q.price, value: 0,
@@ -364,12 +364,14 @@ function burnMod() {
   const q = S.q;
   if (!q || q.type !== 'mod') return;
   clearTimeout(buzzTimer);
+  retireMod(q.mod);
   S.q = q.base;
   broadcast({ kind: 'mod-burn' });
 }
 
 function closeQuestion() {
   if (!S.q) return;
+  if (S.q.type === 'mod') retireMod(S.q.mod);
   S.used[`${S.roundIndex}:${S.q.t}:${S.q.i}`] = true;
   S.q = null;
   S.phase = 'board';
@@ -446,6 +448,12 @@ function dropGone() {
 // ---------- модификаторы ----------
 
 let roundAt = 0; // когда начался раунд
+let playedMods = []; // сыграли в текущей игре — в следующей сначала берём другие
+// Модификатор выбыл: до конца игры он больше не выпадет
+function retireMod(id) {
+  if (!S.usedMods.includes(id)) S.usedMods.push(id);
+  if (!playedMods.includes(id)) playedMods.push(id);
+}
 function assignMods() {
   const r = round();
   if (S.roundMods[S.roundIndex]) { S.mods = S.roundMods[S.roundIndex]; return; }
@@ -661,7 +669,7 @@ io.on('connection', socket => {
       // первый нажавший забирает модификатор
       snapshot();
       clearTimeout(buzzTimer);
-      S.usedMods.push(q.mod);
+      retireMod(q.mod);
       stat(id).mods++;
       pstat(socket.data.personId).mods++;
       const m = Mods.MODS[q.mod];
@@ -749,7 +757,7 @@ io.on('connection', socket => {
         if (!S.pack) return toast(socket, 'Нет пака');
         if (!comps().length) return toast(socket, 'Нет ни одного игрока');
         if (S.mode === 'teams' && comps().length < 2) return toast(socket, 'Нужно хотя бы 2 команды с игроками');
-        S.phase = 'board'; S.roundIndex = 0; S.roundMods = {}; roundAt = Date.now(); S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = []; S.stats = {};
+        S.phase = 'board'; S.roundIndex = 0; S.roundMods = {}; roundAt = Date.now(); S.used = {}; S.q = null; S.final = null; history.length = 0; S.usedMods = []; S.effects = {}; S.passes = {}; S.sleep = {}; S.seenMods = playedMods; playedMods = []; S.stats = {};
         S.people.forEach(p => { p.score = 0; }); S.teams.forEach(t => { t.score = 0; });
         S.chooser = comps()[Math.floor(Math.random() * comps().length)].id;
         assignMods();

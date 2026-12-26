@@ -48,14 +48,14 @@ const round10 = n => Math.round(n / 10) * 10;
 // Раскладывает модификаторы по раунду: заданные в паке + случайные в обычных вопросах.
 // count — сколько положительных+отрицательных (их всегда поровну), neutral — сколько нейтральных сверху.
 // players — сколько участников: кому не хватает игроков (см. min), те не выпадают.
-// used — модификаторы, которые уже поймали в этой игре: они больше не выпадают. В раунде все разные.
-// seen — уже лежали в прошлых раундах: берём их, только если других не осталось.
+// used — модификаторы, которые уже сыграли или сгорели в этой игре: они больше не выпадают. В раунде все разные.
+// seen — уже лежали в прошлых раундах или сыграли в прошлой игре: берём их, только если других не осталось.
 // В паке у вопроса можно указать "modifier": "<id>" | "random" | "none".
 // У раунда можно задать точный список "modifiers": ["double", "minus"] — тогда count и neutral не используются.
 // Возвращает { "t:i": modId }
 function assignRound(round, count, neutral = 0, used = [], players = Infinity, seen = []) {
   const fits = id => MODS[id] && !used.includes(id) && (MODS[id].min || 1) <= players;
-  if (Array.isArray(round.modifiers)) return assignListed(round, listed(round.modifiers, fits));
+  if (Array.isArray(round.modifiers)) return assignListed(round, listed(round.modifiers, fits, seen));
   const out = {}, free = [];
   round.themes.forEach((t, ti) => t.questions.forEach((q, qi) => {
     const key = `${ti}:${qi}`;
@@ -86,8 +86,9 @@ function assignRound(round, count, neutral = 0, used = [], players = Infinity, s
 }
 
 // Список из пака; те, что не подходят (мало игроков или уже выпадали), заменяются случайными другими
-function listed(ids, fits) {
-  const spare = Object.keys(MODS).filter(id => fits(id) && !ids.includes(id)).sort(() => Math.random() - 0.5);
+function listed(ids, fits, seen) {
+  const spare = Object.keys(MODS).filter(id => fits(id) && !ids.includes(id)).sort(() => Math.random() - 0.5)
+    .sort((a, b) => seen.includes(b) - seen.includes(a)); // берём с конца: сначала те, что ещё не лежали
   return ids.map(id => fits(id) ? id : spare.pop()).filter(Boolean);
 }
 
